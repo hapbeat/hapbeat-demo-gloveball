@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "kit": "volley-kit",
+  "clips": {
+    "basketball_impact": "volley-kit.basketball_impact",
+    "body_collide": "volley-kit.body_collide",
+    "bowling_impact": "volley-kit.bowling_impact",
+    "foam_impact": "volley-kit.foam_impact",
+    "game_over": "volley-kit.game_over",
+    "grab": "volley-kit.grab",
+    "incoming_warn": "volley-kit.incoming_warn",
+    "landing": "volley-kit.landing",
+    "launcher_hit": "volley-kit.launcher_hit",
+    "launcher_stunned": "volley-kit.launcher_stunned",
+    "perforated_impact": "volley-kit.perforated_impact",
+    "release": "volley-kit.release",
+    "target_hit": "volley-kit.target_hit",
+    "volleyball_impact": "volley-kit.volleyball_impact",
+    "wave_clear": "volley-kit.wave_clear",
+    "wave_start": "volley-kit.wave_start"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "kit": "volley-kit",
+  "clip_dirs": ["Assets/GloveBallDemo/Kits/gloveball-kit/stream-clips"],
+  "clips": [
+    "basketball_impact",
+    "body_collide",
+    "bowling_impact",
+    "foam_impact",
+    "game_over",
+    "grab",
+    "incoming_warn",
+    "landing",
+    "launcher_hit",
+    "launcher_stunned",
+    "perforated_impact",
+    "release",
+    "target_hit",
+    "volleyball_impact",
+    "wave_clear",
+    "wave_start"
+  ]
+}
