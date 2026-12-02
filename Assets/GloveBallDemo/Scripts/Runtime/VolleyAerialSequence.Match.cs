@@ -845,11 +845,14 @@ namespace GloveBallDemo.Runtime
             =>OverrideTouchVelocity(handVelocity,ballPosition,Vector3.zero,out velocity);
         /// <param name="physical">The rebound the contact physics computed (used by the pass station).</param>
         public bool OverrideTouchVelocity(Vector3 handVelocity,Vector3 ballPosition,Vector3 physical,out Vector3 velocity)
+            =>OverrideTouchVelocity(handVelocity,ballPosition,physical,false,out velocity);
+        /// <param name="fromBelow">The hand or forearms met the ball from below (RECEIVE's help).</param>
+        public bool OverrideTouchVelocity(Vector3 handVelocity,Vector3 ballPosition,Vector3 physical,bool fromBelow,out Vector3 velocity)
         {
             velocity=default;
             if(!MatchEngine || _playerTouched)return false;
             if(Station && Phase==RallyPhase.PlayerSet){velocity=StationSetVelocity(ballPosition,handVelocity);return true;}
-            if(Station && Phase==RallyPhase.PlayerReceive){velocity=StationPassVelocity(ballPosition,physical);return true;}
+            if(Station && Phase==RallyPhase.PlayerReceive){velocity=StationPassVelocity(ballPosition,physical,fromBelow);return true;}
             if(Phase==RallyPhase.PlayerServe && handVelocity.magnitude>=Drill.SpikeSwingSpeed)
             {
                 velocity=VolleyMath.SpikeVelocity(handVelocity,ServePower,ServeMinimumSpeed,ServeMaximumSpeed,ServeMaximumRise);

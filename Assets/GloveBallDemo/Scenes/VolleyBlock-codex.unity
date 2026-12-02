@@ -15694,9 +15694,9 @@ MonoBehaviour:
   - {fileID: 8300000, guid: 49f21b6916e796e48b32b9d9e2bec02b, type: 3}
   - {fileID: 8300000, guid: afa31211d4eff7640b576d0f2de3f5c1, type: 3}
   StartOnLaunch: 1
-  JumpsRequired: 2
-  SpikesRequired: 2
-  BlocksRequired: 2
+  JumpsRequired: 1
+  SpikesRequired: 1
+  BlocksRequired: 1
   Distance: 1.15
   Side: -0.6
   Rise: -0.2

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using GloveBallDemo.Core;
 using GloveBallDemo.Runtime;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
@@ -67,24 +68,17 @@ namespace GloveBallDemo.Tests
             Assert.That(_rally.ScriptedDefence,Is.EqualTo(Script.NeverDig),"A strong spike in is a point.");
             Assert.That(_rally.MatchPoints,Is.GreaterThan(100),"Practice points never end a match.");
 
-            Spike(.2f,true,"POINT!");
-            Assert.That(_tutorial.Count,Is.Zero,"A weak spike does not count.");
-            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("sb_spike_low_auto").Body));
             Spike(.9f,false,"NET");
             Assert.That(_tutorial.Count,Is.Zero);
-            Spike(.9f,true,"POINT!");
-            Assert.That(_tutorial.Count,Is.EqualTo(1));
-            Assert.That(_rally.ScriptedDefence,Is.EqualTo(Script.NeverDig),"Every strong spike is a point: nothing is dug.");
-            Spike(.9f,true,"POINT!");
-            Assert.That(_tutorial.Step,Is.EqualTo("sb_block"),"Two strong spikes, then the block.");
+            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("sb_spike_hint").Body));
+            Spike(.1f,true,"POINT!");
+            Assert.That(_tutorial.Step,Is.EqualTo("sb_block"),"Into their court is enough, however low it was met: one spike, then the block.");
             Assert.That(_tutorial.Count,Is.Zero);
             Wait(.1f);
             Assert.That(_rally.Mode,Is.EqualTo(Mode.BlockOnly),"BLOCK from the next rep.");
             Award(Phase.OpponentSpike,false,"NO BLOCK");
             Assert.That(_tutorial.Count,Is.Zero);
             Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("sb_block_hint").Body));
-            Award(Phase.OpponentSpike,true,"BLOCK POINT!");
-            Assert.That(_tutorial.Count,Is.EqualTo(1));
             Award(Phase.OpponentSpike,true,"BLOCK POINT!");
             Assert.That(_tutorial.PanelBody,Is.EqualTo(VolleyTutorialText.Get("sb_end").Body),"The match announced, shortly...");
             Assert.That(_tutorial.Panel.gameObject.activeSelf,Is.False,"...by voice only: a panel would read as more tutorial.");
@@ -129,14 +123,12 @@ namespace GloveBallDemo.Tests
             _tutorial.Begin(VolleyTutorial.Course.SpikeBlock);
             Assert.That(_tutorial.Step,Is.EqualTo("sb_jump"));Assert.That(_drill.HoldRally,Is.True,"No ball while learning to jump.");
             Assert.That(_rally.Mode,Is.EqualTo(Mode.SpikeOnly),"Practised where it is used: a RECEIVE never jumps.");
-            typeof(VolleyArmJump).GetProperty("Jumps").SetValue(_rally.Jump,_rally.Jump.Jumps+1);
-            Wait(.1f);
-            Assert.That(_tutorial.Step,Is.EqualTo("sb_jump"),"Two jumps.");Assert.That(_tutorial.PanelCounter,Is.EqualTo("1 / 2"));
-            // The second jump counts when it lands, not the moment it takes off.
+            Assert.That(_tutorial.PanelCounter,Is.EqualTo("0 / 1"));
+            // The jump counts when it lands, not the moment it takes off.
             typeof(VolleyArmJump).GetProperty("Airborne").SetValue(_rally.Jump,true);
             typeof(VolleyArmJump).GetProperty("Jumps").SetValue(_rally.Jump,_rally.Jump.Jumps+1);
             Wait(.1f);
-            Assert.That(_tutorial.Step,Is.EqualTo("sb_jump"),"Still in the air.");Assert.That(_tutorial.PanelCounter,Is.EqualTo("2 / 2"));
+            Assert.That(_tutorial.Step,Is.EqualTo("sb_jump"),"Still in the air.");Assert.That(_tutorial.PanelCounter,Is.EqualTo("1 / 1"));
             typeof(VolleyArmJump).GetProperty("Airborne").SetValue(_rally.Jump,false);
             Wait(.1f);
             Assert.That(_tutorial.Step,Is.EqualTo("sb_spike"));Assert.That(_drill.HoldRally,Is.False);
@@ -146,6 +138,77 @@ namespace GloveBallDemo.Tests
             typeof(VolleyAerialSequence).GetField("_spikeCallAt",Private).SetValue(_rally,0f);
             typeof(VolleyAerialSequence).GetMethod("TickPlayerSpike",Private).Invoke(_rally,new object[]{.02f});
             Assert.That(called,Is.True);
+            Assert.That(_tutorial.CountText,Is.EqualTo(VolleyTutorialText.Get("jump_cue").Body),"\"ジャンプ！\" in front of the eyes at the call.");
+        }
+
+        [Test]
+        public void TheJumpIsCalledThreeTwoOne()
+        {
+            _rally.Jump.AutomaticJump=false;
+            _tutorial.Begin(VolleyTutorial.Course.SpikeBlock);
+            typeof(VolleyArmJump).GetProperty("Jumps").SetValue(_rally.Jump,_rally.Jump.Jumps+1);
+            Wait(.1f);
+            Assert.That(_tutorial.Step,Is.EqualTo("sb_spike"));
+            // The set is in the air; the call comes in 1.2 s.
+            SetPhase(Phase.PlayerSpike);
+            typeof(VolleyAerialSequence).GetField("_jumpCallSent",Private).SetValue(_rally,false);
+            typeof(VolleyAerialSequence).GetField("_spikeCallAt",Private).SetValue(_rally,1.2f);
+            var timer=typeof(VolleyAerialSequence).GetField("_rallyTimer",Private);
+            timer.SetValue(_rally,0f);_tutorial.Tick(.02f);
+            Assert.That(_tutorial.CountText,Is.EqualTo("3"));
+            timer.SetValue(_rally,.5f);_tutorial.Tick(.02f);
+            Assert.That(_tutorial.CountText,Is.EqualTo("2"));
+            timer.SetValue(_rally,1f);_tutorial.Tick(.02f);
+            Assert.That(_tutorial.CountText,Is.EqualTo("1"));
+        }
+
+        [Test]
+        public void ThreeMissedJumpsInARowTurnTheAutomaticJumpOnForTheRestOfThePlay()
+        {
+            _rally.Jump.AutomaticJump=false;
+            _tutorial.Begin(VolleyTutorial.Course.SpikeBlock);
+            typeof(VolleyArmJump).GetProperty("Jumps").SetValue(_rally.Jump,_rally.Jump.Jumps+1);
+            Wait(.1f);
+            Spike(.9f,false,"MISSED");Spike(.9f,false,"NET");
+            Spike(.9f,true,"POINT!");
+            Assert.That(_rally.Assist.Misses(VolleyAssist.Skill.Jump),Is.Zero,"A success starts the count again.");
+            // The block step: misses of the block count for the same help.
+            Wait(.1f);
+            Award(Phase.OpponentSpike,false,"NO BLOCK");Award(Phase.OpponentSpike,false,"NO BLOCK");
+            Assert.That(_rally.BeginnerBlock,Is.False);
+            Award(Phase.OpponentSpike,false,"NO BLOCK");
+            Assert.That(_rally.Assist.IsOn(VolleyAssist.Skill.Jump),Is.True,"Three in a row.");
+            Assert.That(_rally.BeginnerBlock,Is.True,"The automatic jump from the next rep.");
+            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("sb_assist").Body),"Said on the panel...");
+            Assert.That(_tutorial.NoticeText,Is.EqualTo(VolleyTutorialText.Get("sb_assist").Title),"...and in front of the eyes.");
+            Assert.That(VolleyTutorialText.Get("sb_assist").Body,Does.Not.Contain("難しい"),"Never blames the player.");
+            Award(Phase.OpponentSpike,true,"BLOCK POINT!");
+            Wait(.1f);
+            Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.None));
+            Assert.That(_rally.BeginnerBlock,Is.True,"The match keeps the help.");
+            _tutorial.Begin(VolleyTutorial.Course.SpikeBlock);
+            Assert.That(_rally.BeginnerBlock,Is.False,"A new SPIKE + BLOCK tutorial is a new play: the player's own jump again.");
+            Assert.That(_tutorial.Step,Is.EqualTo("sb_jump"));
+        }
+
+        [Test]
+        public void EveryStepMovesOnAfterItsTimeLimit()
+        {
+            _rally.Jump.AutomaticJump=false;
+            _tutorial.Begin(VolleyTutorial.Course.SpikeBlock);
+            Wait(_tutorial.JumpStepSeconds+.1f);
+            Assert.That(_tutorial.Step,Is.EqualTo("sb_spike"),"No jump: on to the spikes anyway.");
+            Wait(_tutorial.StepSeconds+.1f);
+            Assert.That(_tutorial.Step,Is.EqualTo("sb_block"),"No spike in: on to the block anyway.");
+            SetPhase(Phase.Recovery);Wait(.1f);
+            Wait(_tutorial.StepSeconds+.1f);
+            Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.None),"And on to the match.");
+            _tutorial.Begin(VolleyTutorial.Course.Receive);
+            SetPhase(Phase.MatchPlay);
+            Wait(_tutorial.StepSeconds+.1f);
+            SetPhase(Phase.Recovery);Wait(.1f);
+            Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.None),"RECEIVE too.");
+            Assert.That(_rally.Mode,Is.EqualTo(Mode.Pass));
         }
 
         /// <summary>A RECEIVE pass graded <paramref name="grade"/> and set by <paramref name="taker"/>.</summary>
@@ -157,49 +220,47 @@ namespace GloveBallDemo.Tests
         }
 
         [Test]
-        public void ReceiveTutorialsSecondGoalMarksTheOthersAndRestartsAPassToTheSetter()
-        {
-            _tutorial.Begin(VolleyTutorial.Course.Receive);
-            Assert.That(_rally.MarkOtherPassers,Is.False,"First the setter is the target.");
-            Pass("GOOD",Taker.Setter);
-            Assert.That(_tutorial.GotSetter,Is.True,"The setter played it: GOOD (it had to move) counts as well as EXCELLENT.");
-            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_setter_moved").Body),"...and why it is only GOOD.");
-            Assert.That(_rally.MarkOtherPassers,Is.True,"Then the two others (yellow), not the setter.");
-            SetPhase(Phase.MatchPlay);
-            Pass("EXCELLENT",Taker.Setter);
-            Assert.That(_tutorial.GotOther,Is.False);
-            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_try_other").Body));
-            Assert.That(_rally.Phase,Is.EqualTo(Phase.Idle),"To the setter again: that rep ends at once, the next serve comes.");
-            Pass("GOOD",Taker.Other);
-            Assert.That(_rally.MarkOtherPassers,Is.False,"Goals met: the setter is the target in the match.");
-        }
-
-        [Test]
-        public void ReceiveTutorialWantsOnePassToTheSetterAndOneToAnotherPlayerAndExplainsEachOnce()
+        public void ReceiveTutorialWantsOnePassATeammateCanSetAndExplainsIt()
         {
             int points=_rally.MatchPoints;
             _tutorial.Begin(VolleyTutorial.Course.Receive);
             Assert.That(_tutorial.Step,Is.EqualTo("rc_pass"));Assert.That(_rally.Mode,Is.EqualTo(Mode.Pass));
-            Assert.That(_drill.HoldRally,Is.False);
+            Assert.That(_drill.HoldRally,Is.False);Assert.That(_tutorial.PanelCounter,Is.EqualTo("0 / 1"));
             Pass("BAD",Taker.None);
             Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_bad").Body),"BAD explained the first time.");
-            Pass("GOOD",Taker.Other);
-            Assert.That(_tutorial.GotOther,Is.True);Assert.That(_tutorial.GotSetter,Is.False);
-            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_good").Body));
             Assert.That(_tutorial.PanelBody,Is.EqualTo(VolleyTutorialText.Get("rc_try_setter").Body),"Then aim for the setter.");
-            Pass("BAD",Taker.None);
             Pass("GOOD",Taker.Other);
-            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_bad").Body),"A second pass to another player explains nothing again.");
-            Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.Receive));
-            Pass("EXCELLENT",Taker.Setter);
-            Assert.That(_tutorial.GotSetter,Is.True);
+            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_good").Body),"Another player set it: GOOD is enough, and why it is GOOD.");
             Assert.That(_tutorial.PanelBody,Is.EqualTo(VolleyTutorialText.Get("rc_end_"+points).Body));
-            // The match starts once the rep that met the goals has ended.
+            // The match starts once the rep that met the goal has ended.
             SetPhase(Phase.MatchPlay);_tutorial.Tick(.05f);
             Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.Receive));
             SetPhase(Phase.Recovery);_tutorial.Tick(.05f);
             Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.None));
             Assert.That(_rally.Mode,Is.EqualTo(Mode.Pass));
+        }
+
+        [Test]
+        public void ThreeMissedReceivesInARowTurnReceivesHelpOn()
+        {
+            _tutorial.Begin(VolleyTutorial.Course.Receive);
+            Pass("BAD",Taker.None);
+            // Lost with no pass graded since the last point: a miss; lost after a BAD pass: already counted.
+            Award(Phase.PlayerReceive,false,"ACE");
+            Assert.That(_rally.Assist.Misses(VolleyAssist.Skill.Receive),Is.EqualTo(1),"The BAD pass and the point it lost are one miss.");
+            Award(Phase.PlayerReceive,false,"ACE");
+            Assert.That(_rally.Assist.Misses(VolleyAssist.Skill.Receive),Is.EqualTo(2),"No touch at all: a miss.");
+            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_lost").Body));
+            Pass("BAD",Taker.None);
+            Assert.That(_rally.Assist.IsOn(VolleyAssist.Skill.Receive),Is.True,"Three in a row.");
+            Assert.That(_tutorial.PanelHint,Is.EqualTo(VolleyTutorialText.Get("rc_assist").Body));
+            Assert.That(_tutorial.NoticeText,Is.EqualTo(VolleyTutorialText.Get("rc_assist").Title));
+            Assert.That(_tutorial.PanelBody,Is.EqualTo(VolleyTutorialText.Get("rc_pass_assist").Body));
+            Assert.That(VolleyTutorialText.Get("rc_assist").Body,Does.Not.Contain("難しい"),"Never blames the player.");
+            Pass("EXCELLENT",Taker.Setter);
+            SetPhase(Phase.Recovery);_tutorial.Tick(.05f);
+            Assert.That(_tutorial.Running,Is.EqualTo(VolleyTutorial.Course.None));
+            Assert.That(_rally.Assist.IsOn(VolleyAssist.Skill.Receive),Is.True,"The match keeps the help.");
         }
 
         [Test]
@@ -280,7 +341,8 @@ namespace GloveBallDemo.Tests
         public void EveryLineHasItsVoiceTextAndClip()
         {
             var json=File.ReadAllText("Voice/voice-lines.json");
-            foreach(var line in VolleyTutorialText.Lines)
+            // A help's notice is shown only (no recording is made for it).
+            foreach(var line in VolleyTutorialText.Lines.Where(l=>l.Voice.Length>0))
             {
                 Assert.That(json,Does.Contain("\"id\": \""+line.Id+"\""),line.Id);
                 Assert.That(json,Does.Contain("\"text\": \""+line.Voice+"\""),line.Id+" voice text matches the table.");

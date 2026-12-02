@@ -187,6 +187,20 @@ namespace GloveBallDemo.Runtime
         public float ScheduledJumpTime=>_autoJumpAt;
         /// <summary>Automatic jumps for both rally turns; ADVANCED uses the hand-height gesture instead.</summary>
         public bool BeginnerBlock=>Drill.Drill==VolleyDrill.Block && Jump.AutomaticJump;
+        /// <summary>The help switched on for this play (by the tutorial's misses); the match keeps it.</summary>
+        public readonly GloveBallDemo.Core.VolleyAssist Assist=new GloveBallDemo.Core.VolleyAssist();
+        /// <summary>Switches <paramref name="skill"/>'s help on: for the jump, the automatic jump (AUTO JUMP) as well.</summary>
+        public void TurnOnAssist(GloveBallDemo.Core.VolleyAssist.Skill skill)
+        {
+            Assist.TurnOn(skill);
+            if(skill==GloveBallDemo.Core.VolleyAssist.Skill.Jump && Jump!=null)Jump.AutomaticJump=true;
+        }
+        /// <summary>A new play of <paramref name="skill"/>: its help off again (the automatic jump only when the help had turned it on).</summary>
+        public void ResetAssist(GloveBallDemo.Core.VolleyAssist.Skill skill)
+        {
+            if(skill==GloveBallDemo.Core.VolleyAssist.Skill.Jump && Assist.IsOn(skill) && Jump!=null){Jump.AutomaticJump=false;Jump.ResetJump();}
+            Assist.Reset(skill);
+        }
         public bool LastWasFaceShot { get; private set; }
         public string Cue { get; private set; }="GET READY";
         public RallyPhase Phase { get; private set; }=RallyPhase.Disabled;
@@ -246,7 +260,36 @@ namespace GloveBallDemo.Runtime
         public event System.Action<bool> JumpCall;
         [Tooltip("Block: the jump is called this long (s) before the automatic jump would start (the player needs a moment).")]
         [Min(0f)] public float BlockCallLeadSeconds=.35f;
-        float _spikeCallAt;
+        float _spikeCallAt, _plannedSpikeCallAt;
+        /// <summary>
+        /// Seconds until the next <see cref="JumpCall"/> (the turn modes), known from the start of the drop to the setter so
+        /// a "3, 2, 1" can lead up to it; NaN when no call is coming.
+        /// </summary>
+        public float SecondsToJumpCall
+        {
+            get
+            {
+                if(!RallyActive || MatchEngine)return float.NaN;
+                switch(Phase)
+                {
+                    case RallyPhase.AllyReceive:return Mathf.Max(0f,_dropSeconds-_rallyTimer)+_plannedSpikeCallAt;
+                    case RallyPhase.PlayerSpike:return _jumpCallSent ? float.NaN : Mathf.Max(0f,_spikeCallAt-_rallyTimer);
+                    case RallyPhase.OpponentReceive:return Mathf.Max(0f,_dropSeconds-_rallyTimer)+BlockCallTime;
+                    case RallyPhase.OpponentSet:
+                        if(_windup<0f)return BlockCallTime;
+                        return _blockCallSent ? float.NaN : Mathf.Max(0f,_autoJumpAt-BlockCallLeadSeconds-_windup);
+                    default:return float.NaN;
+                }
+            }
+        }
+        /// <summary>The block's call into the attacker's wind-up, before its random lead is drawn.</summary>
+        float BlockCallTime=>Mathf.Max(0f,WindupSeconds-Mathf.Clamp(AutoJumpLeadSeconds,0f,Jump!=null ? Jump.Duration*.75f : AutoJumpLeadSeconds)-BlockCallLeadSeconds);
+        /// <summary>Halfway from the set to its apex: the call comes early enough for the player's jump to meet the top.</summary>
+        static float SpikeCallAt(Vector3 start,Vector3 destination,float seconds)
+        {
+            float g=Mathf.Abs(Physics.gravity.y),up=(destination.y-start.y)/seconds+.5f*g*seconds;
+            return Mathf.Clamp(up/g,0f,seconds)*.5f;
+        }
         /// <summary>The tutorial's hold on their defence: as in play, or never a dig.</summary>
         public enum DefenceScript { Natural, NeverDig }
         [System.NonSerialized] public DefenceScript ScriptedDefence;
@@ -739,6 +782,7 @@ namespace GloveBallDemo.Runtime
             BeginJumpTiming();
             if(!_blockersFresh)PlanSpike(); // Later attempts shuffle visibly during the drop.
             _blockersFresh=false;
+            _plannedSpikeCallAt=SpikeCallAt(_tossEnd,SpikeContactPoint(_allyLateral),AllyFlightSeconds);
             return true;
         }
 
@@ -789,9 +833,7 @@ namespace GloveBallDemo.Runtime
                 _blockerJumpAt[i]=AllyFlightSeconds+BlockerReactionSeconds+Random.Range(-BlockerTimingJitter,BlockerTimingJitter)
                     -VolleyOpponentPrototype.BlockPeakPhase*BlockerJumpSeconds;
             _blockerClock=0f;_followSetter=Ally;_setterFollow=0f;
-            // Halfway from the set to its apex: the call comes early enough for the player's jump to meet the top.
-            float g=Mathf.Abs(Physics.gravity.y),up=(destination.y-start.y)/seconds+.5f*g*seconds;
-            _spikeCallAt=Mathf.Clamp(up/g,0f,seconds)*.5f;
+            _spikeCallAt=SpikeCallAt(start,destination,seconds);
             _rallyTimer=0f;_spikeJumpIssued=false;_jumpCallSent=false;
             BeginBallInPlay(start);
             Phase=RallyPhase.PlayerSpike;

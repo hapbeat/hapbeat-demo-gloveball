@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using GloveBallDemo.Core;
 using Hapbeat.DemoSwitch;
 using UnityEngine;
 using UnityEngine.UI;
@@ -12,11 +13,16 @@ namespace GloveBallDemo.Runtime
     /// voice, the shared narration volume), a demonstration hand with its forearm repeating the move below the text, and
     /// goals that are counted on the panel. The ball never waits for the voice: practice starts at once and the next
     /// explanation is spoken over the play; the match starts as soon as the goals are met.
-    /// SPIKE + BLOCK: (AUTO JUMP off only: two jumps first, no ball) two strong spikes into their court - the second one is
-    /// dug by their defence, so the play goes on into their attack - then two blocks back over, then the match.
-    /// RECEIVE: one EXCELLENT (to the setter) and one GOOD (to another player); each grade's consequence is explained the
-    /// first time it happens and never again, then the match. With AUTO JUMP off "ジャンプ" is called at the moment to jump,
-    /// and a missed or weak rep says whether the jump was early or late.
+    /// Made for a first-time visitor: every step moves on after <see cref="StepSeconds"/> (the jump practice after
+    /// <see cref="JumpStepSeconds"/>) whether its goal was met or not, and three misses in a row of a skill switch its help
+    /// on for the rest of the play (<see cref="VolleyAerialSequence.Assist"/>; the match keeps it), said on the panel and
+    /// in front of the eyes.
+    /// SPIKE + BLOCK: (AUTO JUMP off only: one jump first, no ball) a spike into their court, then a block back over, then
+    /// the match. Missing (no jump, no touch, not into their court) three times in a row turns the automatic jump on.
+    /// RECEIVE: one pass a teammate can set (EXCELLENT or GOOD), its grade's consequence explained, then the match. Three
+    /// misses in a row (BAD, or no pass) turn RECEIVE's help on: a ball met from below goes to the setter (EXCELLENT).
+    /// The jump is called "3, 2, 1, ジャンプ" (numbers and beeps, then the voice's "ジャンプ" with AUTO JUMP off), and a
+    /// missed rep with AUTO JUMP off says whether the jump was early or late.
     /// The first start of the app begins with the tutorial of its mode (<see cref="StartOnLaunch"/>); a retry never does.
     /// </summary>
     public sealed class VolleyTutorial : MonoBehaviour
@@ -29,9 +35,23 @@ namespace GloveBallDemo.Runtime
         public AudioClip[] Clips = Array.Empty<AudioClip>();
         [Tooltip("The first start of the app (this process) begins with the tutorial of the current mode.")]
         public bool StartOnLaunch = true;
-        [Min(1)] public int JumpsRequired = 2;
-        [Min(1)] public int SpikesRequired = 2;
-        [Min(1)] public int BlocksRequired = 2;
+        [Min(1)] public int JumpsRequired = 1;
+        [Min(1)] public int SpikesRequired = 1;
+        [Min(1)] public int BlocksRequired = 1;
+        [Tooltip("RECEIVE: passes a teammate can set (EXCELLENT or GOOD).")]
+        [Min(1)] public int PassesRequired = 1;
+        [Tooltip("A step with a ball moves on after this long (s), its goal met or not.")]
+        [Min(1f)] public float StepSeconds = 40f;
+        [Tooltip("The jump practice (no ball) moves on to the spikes after this long (s).")]
+        [Min(1f)] public float JumpStepSeconds = 12f;
+        [Header("Jump call: 3, 2, 1, ジャンプ (in front of the eyes)")]
+        [Tooltip("Seconds per number of the count before the jump is called.")]
+        [Min(.2f)] public float CountdownStep = .5f;
+        [Tooltip("How long \"ジャンプ！\" stays after the call (s).")]
+        [Min(.2f)] public float JumpCallSeconds = .8f;
+        [Tooltip("How long the notice that a help was switched on stays in front of the eyes (s).")]
+        [Min(.5f)] public float NoticeSeconds = 4f;
+        [Range(0f, 1f)] public float BeepVolume = .6f;
         [Header("Panel (from the eye, toward the net)")]
         [Min(.3f)] public float Distance = .9f;
         [Tooltip("Sideways (+ = right): left of the line of sight, clear of the setter (on the right) and the ball.")]
@@ -46,10 +66,6 @@ namespace GloveBallDemo.Runtime
         public string Step { get; private set; } = "";
         public int Count { get; private set; }
         public DemoMove Move { get; private set; }
-        /// <summary>RECEIVE goals met.</summary>
-        /// <summary>RECEIVE goals: a pass the setter played (EXCELLENT or GOOD alike), and one another player played.</summary>
-        public bool GotSetter { get; private set; }
-        public bool GotOther { get; private set; }
         public event Action<Course> Finished;
 
         static bool s_launched;
@@ -58,8 +74,8 @@ namespace GloveBallDemo.Runtime
         public static void ResetLaunchForTests() => s_launched = false;
 
         bool _explainedBad, _explainedLost;
-        int _gradeSerial, _jumps, _savedMatchPoints;
-        float _hintAge = 99f;
+        int _gradeSerial, _pointGrade, _jumps, _savedMatchPoints, _digit;
+        float _hintAge = 99f, _stepClock, _countAge, _noticeAge;
         bool _holdForVoice; // the match waits until its announcement has been said
         bool _finishing, _subscribed;
         VolleyAerialSequence.RallyMode _expected;
@@ -67,6 +83,9 @@ namespace GloveBallDemo.Runtime
 
         Transform _panel, _demo;
         Text _title, _body, _hint, _counter;
+        GameObject _front;   // head-locked: the count and the help's notice
+        Text _count, _notice;
+        AudioClip _beep;
         AudioSource _voice, _cue;
         string _queued;
         DemoTutorialHand[] _hands;
@@ -107,13 +126,17 @@ namespace GloveBallDemo.Runtime
             Subscribe(true);
             EnsureBuilt();
             _placed = false; _finishing = false; _pendingMode = null; _queued = null;
-            GotSetter = GotOther = _explainedBad = _explainedLost = false;
+            _explainedBad = _explainedLost = false;
+            _digit = 0; _countAge = _noticeAge = 0f;
+            // A new play of the course's skill: its help (and an automatic jump it switched on) off again.
+            Aerial.ResetAssist(course == Course.Receive ? VolleyAssist.Skill.Receive : VolleyAssist.Skill.Jump);
             ShowPanel(true);
             if (course == Course.Receive)
             {
                 Aerial.PracticeServes = true;
                 Practice("rc_pass", DemoMove.Receive, VolleyAerialSequence.RallyMode.Pass, VolleyAerialSequence.DefenceScript.Natural);
-                UpdateReceiveCounter();
+                _pointGrade = Aerial.GradeSerial;
+                SetCounter(Count + " / " + PassesRequired);
             }
             else if (!AutoJump)
             {
@@ -137,7 +160,6 @@ namespace GloveBallDemo.Runtime
             {
                 Aerial.ScriptedDefence = VolleyAerialSequence.DefenceScript.Natural;
                 Aerial.PracticeServes = false;
-                Aerial.MarkOtherPassers = false;
                 Aerial.MatchPoints = _savedMatchPoints;
                 if (play) Aerial.SetMode(course == Course.Receive ? VolleyAerialSequence.RallyMode.Pass : VolleyAerialSequence.RallyMode.Alternate);
             }
@@ -148,6 +170,10 @@ namespace GloveBallDemo.Runtime
             _queued = null;
             if (!play && _voice != null) _voice.Stop();
             ShowPanel(false);
+            // The count ends with the tutorial; a help's notice stays its time (the help goes on into the match).
+            _digit = 0; _countAge = 0f;
+            if (!play) _noticeAge = 0f;
+            UpdateFront(true);
             // The match's first ball (and its "スパイク！") only after the announcement.
             _holdForVoice = play && _voice != null && _voice.isPlaying;
             if (_holdForVoice && Drill != null) Drill.HoldRally = true;
@@ -156,7 +182,7 @@ namespace GloveBallDemo.Runtime
 
         void Hold(string id, DemoMove move)
         {
-            Step = id; Move = move; Count = 0;
+            Step = id; Move = move; Count = 0; _stepClock = 0f;
             Drill.HoldRally = true;
             _expected = Aerial.Mode;
             _jumps = Aerial.Jump != null ? Aerial.Jump.Jumps : 0;
@@ -166,7 +192,7 @@ namespace GloveBallDemo.Runtime
 
         void Practice(string id, DemoMove move, VolleyAerialSequence.RallyMode mode, VolleyAerialSequence.DefenceScript defence, bool keepPlay = false)
         {
-            Step = id; Move = move; Count = 0;
+            Step = id; Move = move; Count = 0; _stepClock = 0f;
             Drill.HoldRally = false;
             Aerial.ScriptedDefence = defence;
             if (!keepPlay) Aerial.SetMode(mode);
@@ -220,10 +246,11 @@ namespace GloveBallDemo.Runtime
         void OnRep(bool block, bool success)
         {
             if (Running != Course.SpikeBlock || _finishing) return;
+            // Into their court is enough (however high it was met); anything else is a miss of the jump's skill.
             if (Move == DemoMove.Spike && !block)
             {
-                bool strong = success && Aerial.LastSpikeStrong;
-                if (!strong) { Hint(TimingHint() ?? (success ? (AutoJump ? "sb_spike_low_auto" : "sb_spike_low") : "sb_spike_hint")); return; }
+                if (CountJumpRep(success)) return;
+                if (!success) { Hint(TimingHint() ?? "sb_spike_hint"); return; }
                 Count++;
                 SetCounter(Count + " / " + SpikesRequired);
                 if (Count < SpikesRequired) { Hint("sb_nice"); return; }
@@ -232,12 +259,44 @@ namespace GloveBallDemo.Runtime
             }
             if (Move == DemoMove.Block && block)
             {
+                if (CountJumpRep(success)) return;
                 if (!success) { Hint(TimingHint() ?? "sb_block_hint"); return; }
                 Count++;
                 SetCounter(Count + " / " + BlocksRequired);
                 if (Count < BlocksRequired) { Hint("sb_nice_block"); return; }
                 Finish(EndLine("sb_end"));
             }
+        }
+
+        /// <summary>
+        /// With the jump the player's own (AUTO JUMP off): one rep for the jump's help. True when this miss switched it on
+        /// (the automatic jump from the next rep, said instead of a hint).
+        /// </summary>
+        bool CountJumpRep(bool success)
+        {
+            if (AutoJump || !Aerial.Assist.Report(VolleyAssist.Skill.Jump, success)) return false;
+            Aerial.TurnOnAssist(VolleyAssist.Skill.Jump);
+            if (Move == DemoMove.Spike) _body.text = VolleyTutorialText.Get("sb_spike_auto").Body;
+            AnnounceAssist("sb_assist");
+            return true;
+        }
+
+        /// <summary>RECEIVE: one rep for its help. True when this miss switched it on (said instead of a hint).</summary>
+        bool CountReceiveRep(bool success)
+        {
+            if (!Aerial.Assist.Report(VolleyAssist.Skill.Receive, success)) return false;
+            Aerial.TurnOnAssist(VolleyAssist.Skill.Receive);
+            _body.text = VolleyTutorialText.Get("rc_pass_assist").Body;
+            AnnounceAssist("rc_assist");
+            return true;
+        }
+
+        /// <summary>A help switched on: on the panel (the hint) and in front of the eyes, without blame.</summary>
+        void AnnounceAssist(string id)
+        {
+            ShowHint(id);
+            if (_notice != null) _notice.text = VolleyTutorialText.Get(id).Title;
+            _noticeAge = NoticeSeconds;
         }
 
         /// <summary>With AUTO JUMP off: early or late, when the jump was off; null when it was on time (or automatic).</summary>
@@ -255,8 +314,13 @@ namespace GloveBallDemo.Runtime
 
         void OnPoint(bool player, Vector3 position)
         {
-            // RECEIVE: a point lost with no playable pass (shanked, into the net, too low) is a miss.
-            if (Running != Course.Receive || player || Aerial.GradeSerial != _gradeSerial || _finishing) return;
+            if (Running != Course.Receive || _finishing) return;
+            // RECEIVE: a point lost with no pass graded since the last point (no touch, shanked, into the net) is a miss;
+            // a BAD pass was counted when it was graded.
+            bool passed = Aerial.GradeSerial != _pointGrade;
+            _pointGrade = Aerial.GradeSerial;
+            if (player || passed) return;
+            if (CountReceiveRep(false)) return;
             if (_explainedLost) { ShowHint("rc_lost"); return; }
             _explainedLost = true;
             Explain("rc_lost");
@@ -264,11 +328,13 @@ namespace GloveBallDemo.Runtime
 
         void OnJumpCall(bool spike)
         {
-            if (Running != Course.SpikeBlock || _finishing || _cue == null) return;
-            // "ジャンプ" early enough to act on, with AUTO JUMP off (spike and block).
+            if (Running != Course.SpikeBlock || _finishing) return;
+            // "ジャンプ" after the count, early enough to act on (spike and block); spoken with AUTO JUMP off.
             if (spike && Move != DemoMove.Spike || !spike && Move != DemoMove.Block) return;
+            if (_count != null) _count.text = VolleyTutorialText.Get("jump_cue").Body;
+            _countAge = JumpCallSeconds; _digit = 0;
             var clip = !AutoJump ? Clip("jump_cue") : null;
-            if (clip == null) return;
+            if (clip == null || _cue == null) return;
             DemoNarration.Apply(_cue);
             if (Application.isPlaying) _cue.PlayOneShot(clip);
         }
@@ -277,50 +343,31 @@ namespace GloveBallDemo.Runtime
         {
             if (_finishing) return;
             var taker = Aerial.LastPassTaker;
-            if (taker == VolleyAerialSequence.PassTaker.Setter)
+            if (taker == VolleyAerialSequence.PassTaker.None)
             {
-                // Asked for a pass to another player (yellow) and the setter played it: again, at once.
-                if (GotSetter && !GotOther) { Hint("rc_try_other"); Drill.ResetCurrentAttempt(); return; }
-                GotSetter = true; UpdateReceiveCounter();
-                Explain(grade == "EXCELLENT" ? "rc_excellent" : "rc_setter_moved");
-            }
-            else if (taker == VolleyAerialSequence.PassTaker.Other)
-            {
-                bool first = !GotOther;
-                GotOther = true; UpdateReceiveCounter();
-                if (first) Explain("rc_good"); else Remaining(false);
-            }
-            else
-            {
+                if (CountReceiveRep(false)) return;
                 if (_explainedBad) { ShowHint("rc_bad"); return; }
                 _explainedBad = true;
                 Explain("rc_bad");
+                return;
             }
-            if (GotSetter && GotOther) Finish(EndLine("rc_end"));
+            // A teammate can set it (the setter, or another player): the goal, whoever plays it.
+            CountReceiveRep(true);
+            Count++;
+            SetCounter(Count + " / " + PassesRequired);
+            string why = taker == VolleyAerialSequence.PassTaker.Other ? "rc_good" : grade == "EXCELLENT" ? "rc_excellent" : "rc_setter_moved";
+            ShowHint(why);
+            Say(why);
+            if (Count >= PassesRequired) Finish(EndLine("rc_end"));
         }
 
-        /// <summary>Speaks a grade's consequence (once), then what to aim for next.</summary>
+        /// <summary>Speaks why a pass did not work (once), then the goal again.</summary>
         void Explain(string id)
         {
             ShowHint(id);
             Say(id);
-            Remaining(true);
-        }
-
-        /// <summary>The panel's goal text: to the setter, or to another player; queued after an explanation when <paramref name="speak"/>.</summary>
-        void Remaining(bool speak)
-        {
-            if (GotSetter && GotOther) return;
-            string id = !GotSetter ? "rc_try_setter" : "rc_try_other";
-            _body.text = VolleyTutorialText.Get(id).Body;
-            if (speak) _queued = id;
-        }
-
-        void UpdateReceiveCounter()
-        {
-            SetCounter("セッター " + (GotSetter ? "●" : "○") + "  ほかの選手 " + (GotOther ? "●" : "○"));
-            // The second goal: the two other players are the targets (yellow), not the setter.
-            Aerial.MarkOtherPassers = GotSetter && !GotOther;
+            if (!Aerial.Assist.IsOn(VolleyAssist.Skill.Receive)) _body.text = VolleyTutorialText.Get("rc_try_setter").Body;
+            _queued = "rc_try_setter";
         }
 
         void Hint(string id)
@@ -342,14 +389,18 @@ namespace GloveBallDemo.Runtime
         {
             bool paused = DemoPause.IsPaused || GameInputGate.IsBlocked;
             foreach (var source in new[] { _voice, _cue }) if (source != null) { if (paused) source.Pause(); else source.UnPause(); }
-            if (paused) return;
+            if (paused) { UpdateFront(false); return; }
             Tick(Time.deltaTime);
+            UpdateFront(true);
         }
+
+        void OnDestroy() { if (_beep != null) Destroy(_beep); }
 
         /// <summary>Advances the tutorial by <paramref name="dt"/> seconds (also called by the tests).</summary>
         public void Tick(float dt)
         {
             _clock += dt; _hintAge += dt;
+            _countAge = Mathf.Max(0f, _countAge - dt); _noticeAge = Mathf.Max(0f, _noticeAge - dt);
             if (Running == Course.None)
             {
                 if (_holdForVoice && (_voice == null || !_voice.isPlaying || !Application.isPlaying))
@@ -375,6 +426,8 @@ namespace GloveBallDemo.Runtime
                 if (Aerial.Phase == VolleyAerialSequence.RallyPhase.Recovery || Aerial.Phase == VolleyAerialSequence.RallyPhase.Idle) Stop(true);
                 return;
             }
+            _stepClock += dt;
+            TickCountdown();
             if (Move == DemoMove.Jump && Aerial.Jump != null)
             {
                 if (AutoJump) { StartSpikes(); return; } // AUTO JUMP turned on meanwhile: nothing to practise
@@ -384,16 +437,48 @@ namespace GloveBallDemo.Runtime
                     Count++;
                     SetCounter(Count + " / " + JumpsRequired);
                 }
-                // On to the spikes once the last jump has landed (not the moment it takes off).
-                if (Count >= JumpsRequired && !Aerial.Jump.Airborne) StartSpikes();
+                // On to the spikes once the last jump has landed (not the moment it takes off), or after the time limit.
+                if ((Count >= JumpsRequired || _stepClock >= JumpStepSeconds) && !Aerial.Jump.Airborne) StartSpikes();
                 return;
             }
             if (Move == DemoMove.Receive && Aerial.GradeSerial != _gradeSerial)
             {
                 _gradeSerial = Aerial.GradeSerial;
                 OnGrade(Aerial.LastGrade);
+                if (_finishing) return;
             }
+            // Never stuck: after the time limit the step moves on, its goal met or not.
+            if (_stepClock < StepSeconds || _pendingMode.HasValue) return;
+            if (Move == DemoMove.Spike) StartBlocks();
+            else if (Move == DemoMove.Block) Finish(EndLine("sb_end"));
+            else if (Move == DemoMove.Receive) Finish(EndLine("rc_end"));
         }
+
+        /// <summary>"3, 2, 1" before each jump call of a spike or block step, one beep per number.</summary>
+        void TickCountdown()
+        {
+            int digit = Move == DemoMove.Spike || Move == DemoMove.Block ? VolleyAssist.CountdownDigit(Aerial.SecondsToJumpCall, CountdownStep) : 0;
+            if (digit == _digit) return;
+            _digit = digit;
+            if (digit == 0) return; // the call itself (OnJumpCall) or no call coming
+            if (_count != null) _count.text = digit.ToString();
+            _countAge = CountdownStep + .15f;
+            if (_beep != null && _cue != null && Application.isPlaying) _cue.PlayOneShot(_beep, BeepVolume);
+        }
+
+        /// <summary>Shows the head-locked count and notice while they last (hidden while paused).</summary>
+        void UpdateFront(bool shown)
+        {
+            if (_front == null) return;
+            bool count = shown && _countAge > 0f, notice = shown && _noticeAge > 0f;
+            if (_count != null) _count.enabled = count;
+            if (_notice != null) _notice.enabled = notice;
+            if (_front.activeSelf != (count || notice)) _front.SetActive(count || notice);
+        }
+
+        /// <summary>The count's current text ("" when hidden) and the help's notice (also read by the tests).</summary>
+        public string CountText => _count != null && _countAge > 0f ? _count.text : "";
+        public string NoticeText => _notice != null && _noticeAge > 0f ? _notice.text : "";
 
         void LateUpdate()
         {
@@ -448,9 +533,11 @@ namespace GloveBallDemo.Runtime
             onTop.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);
             onTop.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Overlay;
             foreach (var graphic in go.GetComponentsInChildren<Graphic>(true)) graphic.material = onTop;
+            BuildFront(font, onTop);
             // On the tutorial itself, not the panel: the match's announcement is spoken with the panel hidden.
             _voice = gameObject.AddComponent<AudioSource>(); _voice.playOnAwake = false; _voice.spatialBlend = 0f;
             _cue = gameObject.AddComponent<AudioSource>(); _cue.playOnAwake = false; _cue.spatialBlend = 0f;
+            if (Application.isPlaying) _beep = VolleyRallyPresenter.Chime("Volley countdown beep", new[] { 880f }, .1f); // EditMode never plays audio
             // The demonstration hands, below the text, at 0.9 of real size.
             _demo = new GameObject("Volley tutorial demo").transform;
             _demo.SetParent(_panel, false);
@@ -474,6 +561,24 @@ namespace GloveBallDemo.Runtime
                 _hands[side] = demo;
             }
             ShowPanel(false);
+        }
+
+        /// <summary>
+        /// Head-locked below the centre of view (the panel is off to the side, the eyes are on the ball): the count, and
+        /// under it the notice that a help was switched on. Drawn over everything, hidden until needed.
+        /// </summary>
+        void BuildFront(Font font, Material onTop)
+        {
+            if (Drill.Head == null) return;
+            _front = new GameObject("Volley tutorial count", typeof(RectTransform), typeof(Canvas));
+            _front.transform.SetParent(Drill.Head, false);
+            _front.transform.localPosition = new Vector3(0f, -.17f, .7f); _front.transform.localRotation = Quaternion.identity;
+            var canvas = _front.GetComponent<Canvas>(); canvas.renderMode = RenderMode.WorldSpace; canvas.sortingOrder = 998;
+            var rect = (RectTransform)_front.transform; rect.sizeDelta = new Vector2(900, 260); rect.localScale = Vector3.one * .0005f;
+            _count = Label(rect, font, "Count", new Vector2(0, 50), new Vector2(900, 150), 120, FontStyle.Bold, Color.white, TextAnchor.MiddleCenter);
+            _notice = Label(rect, font, "Notice", new Vector2(0, -85), new Vector2(900, 80), 48, FontStyle.Bold, new Color(.35f, 1f, .45f), TextAnchor.MiddleCenter);
+            foreach (var graphic in _front.GetComponentsInChildren<Graphic>(true)) graphic.material = onTop;
+            _front.SetActive(false);
         }
 
         static Text Label(RectTransform parent, Font font, string name, Vector2 at, Vector2 size, int fontSize, FontStyle style, Color colour, TextAnchor anchor)
@@ -620,39 +725,50 @@ namespace GloveBallDemo.Runtime
         }
     }
 
-    /// <summary>The tutorial's lines: panel title and text, and what the voice says (the voice files are made from Voice/voice-lines.json).</summary>
+    /// <summary>
+    /// The tutorial's lines: panel title and text, and what the voice says (the voice files are made from
+    /// Voice/voice-lines.json). Where the text was changed after the voice was made, the voice keeps its own words (the
+    /// recording is not remade); a line with an empty voice has no recording.
+    /// </summary>
     public static class VolleyTutorialText
     {
         public readonly struct Line
         {
             public readonly string Id, Title, Body, Voice;
             public Line(string id, string title, string body, string voice = null) { Id = id; Title = title; Body = body; Voice = voice ?? body; }
+            /// <summary>Shown only. A help's notice: <paramref name="title"/> is the short text in front of the eyes.</summary>
+            public static Line Silent(string id, string title, string body) => new Line(id, title, body, "");
         }
 
         public static readonly Line[] Lines =
         {
-            new Line("sb_jump", "ジャンプ", "まずジャンプの練習です。両手を胸の前に構えて、胸の高さから真上へ、一気に伸ばすとジャンプします。下から大きく振り上げると、手を見失うことがあります。2回跳んでみましょう。"),
-            new Line("sb_spike", "スパイク", "スパイクの練習です。セッターがトスを上げます。「ジャンプ」の声で跳んで、いちばん高いところで、ボールを上から下へ、相手のコートにたたき込みましょう。強いスパイクを2本決めます。"),
-            new Line("sb_spike_auto", "スパイク", "スパイクの練習です。セッターがトスを上げます。ジャンプは自動です。ボールがいちばん高いところに来たら、上から下へ、相手のコートにたたき込みましょう。強いスパイクを2本決めます。"),
+            new Line("sb_jump", "ジャンプ", "まずジャンプの練習です。両手を胸の前に構えて、胸の高さから真上へ、一気に伸ばすとジャンプします。下から大きく振り上げると、手を見失うことがあります。1回跳んでみましょう。",
+                "まずジャンプの練習です。両手を胸の前に構えて、胸の高さから真上へ、一気に伸ばすとジャンプします。下から大きく振り上げると、手を見失うことがあります。2回跳んでみましょう。"),
+            new Line("sb_spike", "スパイク", "スパイクの練習です。セッターがトスを上げます。「3、2、1、ジャンプ」の合図で跳んで、ボールを相手のコートへ打ち返しましょう。相手のコートに入ればOKです。",
+                "スパイクの練習です。セッターがトスを上げます。「ジャンプ」の声で跳んで、いちばん高いところで、ボールを上から下へ、相手のコートにたたき込みましょう。強いスパイクを2本決めます。"),
+            new Line("sb_spike_auto", "スパイク", "スパイクの練習です。セッターがトスを上げます。ジャンプは自動です。ボールが来たら手を振って、相手のコートへ打ち返しましょう。相手のコートに入ればOKです。",
+                "スパイクの練習です。セッターがトスを上げます。ジャンプは自動です。ボールがいちばん高いところに来たら、上から下へ、相手のコートにたたき込みましょう。強いスパイクを2本決めます。"),
             new Line("sb_spike_hint", "", "ジャンプして、ボールを上から下へ、相手のコートにたたき込みましょう。"),
-            new Line("sb_spike_low", "", "ジャンプのタイミングを合わせて、いちばん高いところで打ちましょう。"),
-            new Line("sb_spike_low_auto", "", "もう少し高いところで打ちましょう。ボールがいちばん高いところに来たら、上から下へたたきます。"),
             new Line("sb_jump_early", "", "ジャンプが早すぎました。もう少し引きつけてから跳びましょう。"),
             new Line("sb_jump_late", "", "ジャンプが遅れました。もう少し早く跳びましょう。"),
-            new Line("sb_jump_none", "", "ジャンプしていません。「ジャンプ」の声で、両手を胸の高さから真上へ伸ばして跳びましょう。"),
+            new Line("sb_jump_none", "", "ジャンプしていません。「3、2、1、ジャンプ」の合図で、両手を胸の高さから真上へ伸ばして跳びましょう。",
+                "ジャンプしていません。「ジャンプ」の声で、両手を胸の高さから真上へ伸ばして跳びましょう。"),
+            Line.Silent("sb_assist", "ジャンプを自動にしました", "ここからはジャンプを自動にします。合図に合わせて、手を振るだけで大丈夫です。"),
             new Line("sb_nice", "", "ナイススパイク！もう1本。"),
             new Line("sb_block", "ブロック", "今度は相手のスパイクです。ジャンプして両手を高く上げ、ネットの上へ手を出して、ブロックしましょう。"),
             new Line("sb_block_hint", "", "打ってくる相手の正面で、ジャンプして両手を前へ出しましょう。"),
             new Line("sb_nice_block", "", "ナイスブロック！もう1本。"),
             new Line("sb_end", "試合開始", "OKです！これから試合を始めます。"),
-            new Line("rc_pass", "レシーブ", "レシーブの練習です。相手のサーブを、緑の円の上のセッターへ、両腕をそろえて高く返しましょう。"),
+            new Line("rc_pass", "レシーブ", "レシーブの練習です。相手のサーブを、緑の円の上のセッターへ、両腕をそろえて高く返しましょう。味方に返ればOKです。",
+                "レシーブの練習です。相手のサーブを、緑の円の上のセッターへ、両腕をそろえて高く返しましょう。"),
+            Line.Silent("rc_pass_assist", "", "ボールの下に両腕を入れましょう。当たれば、セッターへ返ります。"),
+            Line.Silent("rc_assist", "アシストをオンにしました", "ここからはアシストをオンにします。ボールの下に腕を入れるだけで、セッターへ返ります。"),
             new Line("rc_excellent", "", "EXCELLENT！セッターへ余裕をもって返せると、強いスパイクで、ほぼ決まります。", "エクセレント！セッターへ余裕をもって返せると、強いスパイクで、ほぼ決まります。"),
             new Line("rc_good", "", "GOOD。セッター以外の選手がトスしても攻撃は続きますが、スパイクは決まりにくく、相手に拾われてラリーが続きます。", "グッド。セッター以外の選手がトスしても攻撃は続きますが、スパイクは決まりにくく、相手に拾われてラリーが続きます。"),
             new Line("rc_bad", "", "BAD。低すぎたりずれたりすると、相手にそのまま返すだけになり、強いスパイクを打たれます。", "バッド。低すぎたりずれたりすると、相手にそのまま返すだけになり、強いスパイクを打たれます。"),
             new Line("rc_lost", "", "ボールが落ちました。ボールの正面で、両腕をそろえて受けましょう。"),
             new Line("rc_setter_moved", "", "GOOD。セッターが大きく動くと、攻撃の選択肢が減ります。セッターの正面へ返すほど、強いスパイクで決まります。", "グッド。セッターが大きく動くと、攻撃の選択肢が減ります。セッターの正面へ返すほど、強いスパイクで決まります。"),
             new Line("rc_try_setter", "", "緑のセッターへ、高く返しましょう。"),
-            new Line("rc_try_other", "", "次は、わざとセッター以外の、黄色の目印の選手に返してみましょう。", "次は、わざとセッター以外の、きいろの目印の選手に返してみましょう。"),
             new Line("rc_end_3", "試合開始", "OKです！では、3点先取の試合を始めます。"),
             new Line("rc_end_4", "試合開始", "OKです！では、4点先取の試合を始めます。"),
             new Line("rc_end_5", "試合開始", "OKです！では、5点先取の試合を始めます。"),

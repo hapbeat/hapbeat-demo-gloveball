@@ -87,6 +87,9 @@ namespace GloveBallDemo.Runtime
                 if (options.TryGetValue("points", out var points) && int.TryParse(points, out var value) && value > 0)
                     _drill.Aerial.MatchPoints = value;
                 if (_drill.Aerial.Mode != mode) _drill.Aerial.SetMode(mode);
+                // A new session is a new player: no help carried over from the last one (the tutorial switches it on again).
+                _drill.Aerial.ResetAssist(GloveBallDemo.Core.VolleyAssist.Skill.Jump);
+                _drill.Aerial.ResetAssist(GloveBallDemo.Core.VolleyAssist.Skill.Receive);
                 _drill.Aerial.HoldAtMatchEnd = true;
                 if (!_completionWired) _drill.Aerial.MatchEnded += OnMatchEnded;
                 _completionWired = true;

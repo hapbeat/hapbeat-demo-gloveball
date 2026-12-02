@@ -33,7 +33,6 @@ namespace GloveBallDemo.Runtime
         VolleyTutorial _tutorial; AudioClip _matchStart;
         AudioSource _music, _voice;
         Transform _setterLabel;
-        readonly Transform[] _passerLabels=new Transform[2];
         float _gradeAge=-1f;
         int _gradeSerial;
         Texture2D _vignetteTexture;
@@ -203,11 +202,10 @@ namespace GloveBallDemo.Runtime
             _triangleTexture.SetPixels32(pixels);_triangleTexture.Apply(false,true);
             return Sprite.Create(_triangleTexture,new Rect(0,0,Size,Size),new Vector2(.5f,.5f));
         }
-        /// <summary>RECEIVE: "SETTER" over our setter's head; in the tutorial's GOOD step "GOOD" over the two others instead.</summary>
+        /// <summary>RECEIVE: "SETTER" over our setter's head.</summary>
         void BuildSetterLabel()
         {
             _setterLabel=BuildLabel("Rally setter label","SETTER",new Color(.35f,1f,.45f));
-            for(int i=0;i<_passerLabels.Length;i++)_passerLabels[i]=BuildLabel("Rally passer label "+i,"GOOD",new Color(1f,.88f,.3f));
         }
         /// <summary>A word and a down arrow over a player's head, turned to the player (hidden until placed).</summary>
         Transform BuildLabel(string name,string word,Color colour)
@@ -231,7 +229,6 @@ namespace GloveBallDemo.Runtime
         void UpdateSetterLabel()
         {
             PlaceLabel(_setterLabel,Rally.TryGetSetterMarker(out var point),point);
-            for(int i=0;i<_passerLabels.Length;i++)PlaceLabel(_passerLabels[i],Rally.TryGetPasserMarker(i,out point),point);
         }
         void PlaceLabel(Transform label,bool show,Vector3 point)
         {
@@ -389,7 +386,7 @@ namespace GloveBallDemo.Runtime
         }
 
         /// <summary>Short sine chime so the cues need no audio asset.</summary>
-        static AudioClip Chime(string name,float[] notes,float step)
+        internal static AudioClip Chime(string name,float[] notes,float step)
         {
             const int rate=44100;const float tail=.35f;
             int length=Mathf.CeilToInt(rate*(step*(notes.Length-1)+tail));

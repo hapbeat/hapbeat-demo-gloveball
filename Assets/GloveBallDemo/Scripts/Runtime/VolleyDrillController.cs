@@ -73,6 +73,11 @@ namespace GloveBallDemo.Runtime
         [Min(1f)] public float SpikeMaximumSpeed = 20f;
         [Tooltip("Largest upward component (sine) allowed for a swing-driven spike.")]
         [Range(-1f,1f)] public float SpikeMaximumRise = .1f;
+        [Header("Rally: the help for a first-time player (VolleyAerialSequence.Assist)")]
+        [Tooltip("Extra contact radius (m) for the touch the player is waiting for while that skill's help is on: spike and block (the jump's help), receive.")]
+        [Min(0f)] public float AssistTouchReach = .12f;
+        [Tooltip("With the jump's help on, a hand moving at least this fast (m/s) spikes: a small wave of the hand is enough.")]
+        [Min(0f)] public float AssistSpikeSwingSpeed = .8f;
         [Header("Impact feedback")]
         [Tooltip("Change of the ball's velocity at a hand touch (m/s) that gives nominal haptic gain and volume; a softer touch is weaker.")]
         [Min(.5f)] public float ImpactReferenceSpeed = 10f;
@@ -414,14 +419,16 @@ namespace GloveBallDemo.Runtime
                     var sphere = _ball.GetComponent<SphereCollider>();
                     float radius = sphere != null ? sphere.radius * Mathf.Max(_ball.transform.lossyScale.x, _ball.transform.lossyScale.y, _ball.transform.lossyScale.z) : .12f;
                     bool firstSpikeTouch = Aerial != null && Aerial.IsPlayerSpike && Aerial.AwaitingPlayerTouch;
-                    float reach = radius + (firstSpikeTouch ? SpikeTouchAssist : 0f);
+                    bool jumpHelped = Aerial != null && Aerial.Assist.IsOn(GloveBallDemo.Core.VolleyAssist.Skill.Jump);
+                    float helpReach = AssistedTouch ? AssistTouchReach : 0f;
+                    float reach = radius + (firstSpikeTouch ? SpikeTouchAssist : 0f) + helpReach;
                     bool l = Contact(Left, previous, current, reach, out float lt, out var ln);
                     bool r = Contact(Right, previous, current, reach, out float rt, out var rn);
                     if(Aerial!=null && Drill==VolleyDrill.Spike)l=false;
                     bool joined=JoinedHands!=null && JoinedHands.Joined;
                     if(joined)
                     {
-                        l=ContactBox(JoinedHands.Volume,JoinedHands.PreviousPosition,JoinedHands.PreviousRotation,previous,current,radius,out lt,out ln);
+                        l=ContactBox(JoinedHands.Volume,JoinedHands.PreviousPosition,JoinedHands.PreviousRotation,previous,current,radius+helpReach,out lt,out ln);
                         r=false; // A joined hit is solved once; never also bounce off the individual hands.
                     }
                     // Block: the forearms are solid too (the hands come first).
@@ -451,7 +458,7 @@ namespace GloveBallDemo.Runtime
                             var fastest = SwingVelocity(hand == Left ? 0 : 1);
                             swing = handVelocity.sqrMagnitude > .25f ? handVelocity.normalized * Mathf.Max(handVelocity.magnitude, fastest.magnitude) : fastest;
                         }
-                        bool spikeSwing = firstSpikeTouch && swing.magnitude >= SpikeSwingSpeed;
+                        bool spikeSwing = firstSpikeTouch && swing.magnitude >= (jumpHelped ? AssistSpikeSwingSpeed : SpikeSwingSpeed);
                         // A spike's speed comes mostly from how high it is met, the swing only adds to it (fast swings lose tracking).
                         var velocity = spikeSwing
                             ? (Aerial != null ? Aerial.SpikeShot(_ball.Body.position, swing, Aerial.SpikeSpeed(_ball.Body.position, swing.magnitude))
@@ -470,7 +477,8 @@ namespace GloveBallDemo.Runtime
                         else if (touch == VolleyAerialSequence.PlayerTouch.Block && Aerial != null) velocity = Aerial.BlockShot(_ball.Body.position, velocity);
                         if (zoned)
                             Debug.Log($"[VolleyTouch] {touch} zone={zone:F2} tip={tip} swing={swing.magnitude:F1}m/s pitch={Mathf.Atan2(swing.y, new Vector2(swing.x, swing.z).magnitude) * Mathf.Rad2Deg:F0} out={velocity.magnitude:F1}m/s pitch={Mathf.Atan2(velocity.y, new Vector2(velocity.x, velocity.z).magnitude) * Mathf.Rad2Deg:F0}");
-                        if(Aerial!=null && Aerial.OverrideTouchVelocity(handVelocity,_ball.Body.position,velocity,out var modelled))velocity=modelled; // serve / set / pass
+                        // The contact normal points from the hand to the ball: up when the hand came from below it.
+                        if(Aerial!=null && Aerial.OverrideTouchVelocity(handVelocity,_ball.Body.position,velocity,normal.y>0f,out var modelled))velocity=modelled; // serve / set / pass
                         if (_ball.Deflect(velocity))
                         {
                             // Incoming feeds stay calibrated; returns use per-kind gameplay drag, not floor settings.
@@ -529,6 +537,18 @@ namespace GloveBallDemo.Runtime
         }
 
         bool ForearmsActive => BlockForearms && Aerial != null && Aerial.CurrentPlayerTouch == VolleyAerialSequence.PlayerTouch.Block;
+        /// <summary>The awaited touch is one whose help is on: a spike or block with the jump's help, a receive with RECEIVE's.</summary>
+        public bool AssistedTouch
+        {
+            get
+            {
+                if (Aerial == null || !Aerial.AwaitingPlayerTouch) return false;
+                var touch = Aerial.CurrentPlayerTouch;
+                if (touch == VolleyAerialSequence.PlayerTouch.Spike || touch == VolleyAerialSequence.PlayerTouch.Block)
+                    return Aerial.Assist.IsOn(GloveBallDemo.Core.VolleyAssist.Skill.Jump);
+                return touch == VolleyAerialSequence.PlayerTouch.Receive && Aerial.Assist.IsOn(GloveBallDemo.Core.VolleyAssist.Skill.Receive);
+            }
+        }
         /// <summary>Behind the wrist, in the hand box's own frame (that frame's previous pose is the hand's, so the sweep stays exact).</summary>
         BoxCollider Forearm(int side)
         {

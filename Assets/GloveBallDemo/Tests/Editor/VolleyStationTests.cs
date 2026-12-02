@@ -192,6 +192,31 @@ namespace GloveBallDemo.Tests
         }
 
         [Test]
+        public void WithReceivesHelpABallMetFromBelowGoesToTheSetterAsExcellent()
+        {
+            _rally.SetMode(Mode.Pass);_rally.PassAssist=0f;
+            _rally.TurnOnAssist(GloveBallDemo.Core.VolleyAssist.Skill.Receive);
+            Launch(Phase.PlayerReceive);
+            // A dead touch that would drop (see the BAD pass below), but met from below.
+            Assert.That(_rally.OverrideTouchVelocity(Vector3.zero,_destination,Vector3.down*2f,true,out var pass),Is.True);
+            _rally.RegisterPlayerTouch();
+            Fly(_destination,pass);
+            Assert.That(_rally.LastGrade,Is.EqualTo("EXCELLENT"),"Straight to the setter ("+_rally.Cue+")");
+            Assert.That(_rally.LastPassTaker,Is.EqualTo(VolleyAerialSequence.PassTaker.Setter));
+        }
+
+        [Test]
+        public void WithReceivesHelpABallMetFromAboveIsNotHelped()
+        {
+            _rally.SetMode(Mode.Pass);_rally.PassAssist=0f;
+            _rally.TurnOnAssist(GloveBallDemo.Core.VolleyAssist.Skill.Receive);
+            Launch(Phase.PlayerReceive);
+            var physical=Vector3.down*2f;
+            Assert.That(_rally.StationPassVelocity(_destination,physical,false),Is.EqualTo(physical*_rally.PassReboundScale),"The touch's own rebound.");
+            Assert.That(_rally.StationPassVelocity(_destination,physical,true),Is.Not.EqualTo(physical*_rally.PassReboundScale),"From below: helped.");
+        }
+
+        [Test]
         public void ALowPassIsNotSetATeammateBumpsItOverAndTheyAttackHard()
         {
             _rally.SetMode(Mode.Pass);_rally.PassAssist=0f;
