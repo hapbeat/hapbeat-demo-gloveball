@@ -25,7 +25,7 @@ namespace GloveBallDemo.Editor
     /// The Scene recording of Volley (Hapbeat Studio's Scene tab; the demo page's PV is cut from it): a scripted player in
     /// VolleyBlock-codex.unity, rendered at a fixed 30 fps from the player's eye at 1280x720 (no sound, nothing sent to
     /// Hapbeat devices, no slow motion). Two takes: the 6 v 6 match at level 2 (the player neither blocks nor spikes until the
-    /// opponent wins a point, so the opponent serves and the player receives; then spikes and blocks) and the
+    /// opponent wins a point, so the opponent serves and the player receives) and the
     /// alternating turns (a spike turn and a block turn); a take that fires anything outside its expect / allow cues fails
     /// the check.
     ///
@@ -43,8 +43,9 @@ namespace GloveBallDemo.Editor
     /// Ported from the October showcase capture (workspace dev-notes/devtools-site/showcase-capture/volley).
     ///
     /// Safety: batch mode without -gbHapticsLive makes DemoHapticsGate switch the SDK off; every HapbeatManager GameObject
-    /// is also deactivated before Play and the run aborts if one is alive. Audio: editor master mute, AudioListener muted
-    /// and paused, every AudioSource muted each frame. XR loader start is off in memory for the run (restored).
+    /// is also deactivated before Play and the run aborts if one is alive. Audio: editor master mute, AudioListener at
+    /// volume 0, every AudioSource muted each frame (the listener is not paused: the game's music waits for that). Every
+    /// sound the game starts (GameAudioTap) goes to game-audio.jsonl as the player would hear it. XR loader start is off in memory for the run (restored).
     ///
     /// Run: Unity -batchmode -projectPath &lt;project&gt; -executeMethod GloveBallDemo.Editor.VolleyHapticRecord.Run
     /// (with graphics, without -quit: play mode keeps the editor loop ticking and this exits the editor itself).
@@ -143,11 +144,10 @@ namespace GloveBallDemo.Editor
             try
             {
                 AudioListener.volume = 0f;
-                AudioListener.pause = true;
                 var managerLive = Object.FindObjectsByType<Hapbeat.HapbeatManager>(FindObjectsSortMode.None).Any(x => x.isActiveAndEnabled);
                 var xrInstance = UnityEngine.XR.Management.XRGeneralSettings.Instance;
                 var xrActive = xrInstance != null && xrInstance.Manager != null && xrInstance.Manager.activeLoader != null;
-                Debug.Log($"[HapticRecord] haptics live send: {(DemoHapticsGate.LiveSendEnabled ? "ON" : "OFF")}, active HapbeatManagers: {(managerLive ? "yes" : "0")}, batch={Application.isBatchMode}, audio listener muted and paused, xrActive={xrActive}");
+                Debug.Log($"[HapticRecord] haptics live send: {(DemoHapticsGate.LiveSendEnabled ? "ON" : "OFF")}, active HapbeatManagers: {(managerLive ? "yes" : "0")}, batch={Application.isBatchMode}, audio listener muted, xrActive={xrActive}");
                 if (managerLive || DemoHapticsGate.LiveSendEnabled)
                 {
                     Debug.LogError("HAPTIC_RECORD_FAILED: haptics are not switched off; aborting so nothing is sent");
@@ -289,8 +289,11 @@ namespace GloveBallDemo.Editor
         private readonly FieldInfo _fBall, _fAge, _fPrev, _fHave, _fLast, _fPrepared, _fSetHold, _fSwing, _fSwingIndex;
         private readonly MethodInfo _mLaunch, _mContact, _mContactBox, _mReport, _mTickSetHold, _mBeginSetHold, _mSwingVelocity, _mForearm, _mUpdateForearms;
         private readonly PropertyInfo _pForearmsActive, _pReturns;
-        private readonly AudioSource[] _sources;
         private readonly HapticEventRelay _relay;
+        private AudioListener _listener;
+        private StreamWriter _audioLog;
+        private readonly Dictionary<AudioSource, (string id, float vol, float pitch)> _loops = new Dictionary<AudioSource, (string, float, float)>();
+        private readonly SortedDictionary<string, int> _audioCounts = new SortedDictionary<string, int>();
         private readonly List<Task> _writes = new List<Task>();
         private readonly string _frames;
         private RenderTexture _target;
@@ -326,6 +329,8 @@ namespace GloveBallDemo.Editor
         private Pose _prevL, _prevR;
         private bool _havePrevPose;
         private float _blockBlend, _headLean;
+        private float _receiveHeight;
+        private bool _descentFound;
         /// <summary>
         /// In the match, the player neither blocks nor spikes until the opponent wins a point: the opponent then serves, so
         /// the player receives.
@@ -333,7 +338,6 @@ namespace GloveBallDemo.Editor
         private bool _letAttacksThrough;
         private int _opponentScoreAtStart;
         private int _outcomeSerial;
-        private int _touchesAfterReceive;
 
         public bool Flushed
         {
@@ -446,7 +450,8 @@ namespace GloveBallDemo.Editor
             typeof(BallPool).GetField("_launchBallKinds", NP).SetValue(drill.Pool, new[] { BallKind.Volleyball });
             DynamicGI.UpdateEnvironment();
 
-            _sources = Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            GameAudioTap.Started += OnAudio;
+            _listener = Object.FindAnyObjectByType<AudioListener>();
 
             var root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             // hapbeat-scene.json frames: a folder of this recording's f<frame>.png only.
@@ -521,7 +526,6 @@ namespace GloveBallDemo.Editor
             _takeExpect = new HashSet<string>(expect);
             _takeFired = new HashSet<string>();
             _touches.Clear();
-            _touchesAfterReceive = 0;
             _stageClock = 0f;
             _settled = -1f;
             HapbeatSceneLog.Take(Frame, label, expect, allow);
@@ -561,7 +565,7 @@ namespace GloveBallDemo.Editor
             switch (_stage)
             {
                 case 0:
-                    // The 6 v 6 match at level 2: the player receives, spikes and blocks.
+                    // The 6 v 6 match at level 2: the player receives.
                     _rally.PlayerInvolvement = VolleyAerialSequence.Involvement.AddReceiveServe;
                     _rally.SetMode(VolleyAerialSequence.RallyMode.Match);
                     _letAttacksThrough = true;
@@ -570,16 +574,17 @@ namespace GloveBallDemo.Editor
                     _recording = true;
                     Frame = 0;
                     HapbeatSceneLog.Begin(VolleyHapticRecord.Project, VolleyHapticRecord.Fps);
-                    BeginTake("match: receive, spike and block in the 6 v 6 match (level 2)",
+                    BeginAudioLog();
+                    BeginTake("match: receive in the 6 v 6 match (level 2)",
                         new[] { "volleyball_impact" }, new[] { "volleyball_body_impact", "landing" });
                     _stage = 1;
                     break;
                 case 1:
                     if (_letAttacksThrough && _rally.OpponentScore > _opponentScoreAtStart) _letAttacksThrough = false;
                     // The player starts in the front row; a serve needs side-outs that rotate them to the back right, which the
-                    // match does not always reach before it ends, so the take does not wait for one. It ends after the receive
-                    // and the next spike or block.
-                    if (_settled < 0f && _touchesAfterReceive > 0) _settled = _stageClock;
+                    // match does not always reach before it ends, so the take does not wait for one. It ends after the first
+                    // receive (the scripted pass rarely reaches the setter, so no spike follows it).
+                    if (_settled < 0f && Touches(VolleyAerialSequence.PlayerTouch.Receive) > 0) _settled = _stageClock;
                     if ((_settled >= 0f && _stageClock - _settled > 2.5f) || _stageClock > 75f)
                     {
                         EndTake();
@@ -602,7 +607,10 @@ namespace GloveBallDemo.Editor
                         EndTake();
                         _recording = false;
                         HapbeatSceneLog.End(Frame);
+                        _audioLog?.Dispose();
+                        _audioLog = null;
                         Debug.Log($"[HapticRecord] fired: {string.Join(", ", _fired.Select(p => $"{p.Key}={p.Value}"))}");
+                        Debug.Log($"[HapticRecord] game audio: {string.Join(", ", _audioCounts.Select(p => $"{p.Key}={p.Value}"))}");
                         Debug.Log($"[HapticRecord] score you={_rally.PlayerScore} opp={_rally.OpponentScore} returns={_drill.Returns}");
                         Debug.Log($"HAPTIC_RECORD_COMPLETE frames={Frame} events={_events}");
                         Done = true;
@@ -611,6 +619,127 @@ namespace GloveBallDemo.Editor
                     break;
             }
         }
+
+        // ------------------------------------------------------------ the game's sounds -> game-audio.jsonl
+
+        /// <summary>
+        /// Saved/HapticRecord/game-audio.jsonl (the recording script copies it next to viewer-data.json): every sound the
+        /// game starts (GameAudioTap), as the player would hear it without the recording's mute.
+        /// </summary>
+        private void BeginAudioLog()
+        {
+            var root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            var path = Path.Combine(root, "Saved", "HapticRecord", "game-audio.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            _audioLog = new StreamWriter(path, false, new System.Text.UTF8Encoding(false)) { NewLine = "\n", AutoFlush = true };
+            _loops.Clear();
+            // A loop started before the recording (the match music) starts at frame 0, at its current position.
+            foreach (var source in Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None))
+                if (source.loop && source.isPlaying && source.clip != null) StartLoop(source, GameAudioTap.Kind.Ambient, source.time);
+        }
+
+        private void OnAudio(AudioSource source, AudioClip clip, float volumeScale, GameAudioTap.Kind kind)
+        {
+            if (_audioLog == null || source == null || clip == null) return;
+            if (source.loop && clip == source.clip && Mathf.Approximately(volumeScale, 1f))
+            {
+                StartLoop(source, kind, 0f);
+                return;
+            }
+
+            var (vol, pan) = Heard(source, volumeScale);
+            AudioLine(new[] { ("op", Q("oneshot")), ("clip", Q(ClipPath(clip))), ("vol", N(vol)), ("pitch", N(source.pitch)), ("pan", N(pan)), ("src", Q(source.gameObject.name)) }, kind);
+            Count(clip);
+        }
+
+        private void StartLoop(AudioSource source, GameAudioTap.Kind kind, float offset)
+        {
+            var id = $"{source.gameObject.name}#{source.GetInstanceID()}";
+            var (vol, pan) = Heard(source, 1f);
+            _loops[source] = (id, vol, source.pitch);
+            AudioLine(new[] { ("op", Q("loop_start")), ("id", Q(id)), ("clip", Q(ClipPath(source.clip))), ("vol", N(vol)), ("pitch", N(source.pitch)), ("pan", N(pan)), ("offset", N(offset)), ("src", Q(source.gameObject.name)) }, kind);
+            Count(source.clip);
+        }
+
+        /// <summary>Each frame: a loop that changed its volume or pitch, or stopped.</summary>
+        private void TrackLoops()
+        {
+            if (_audioLog == null || _loops.Count == 0) return;
+            foreach (var source in _loops.Keys.ToList())
+            {
+                var (id, vol0, pitch0) = _loops[source];
+                if (source == null || !source.isPlaying)
+                {
+                    AudioLine(new[] { ("op", Q("loop_stop")), ("id", Q(id)) }, null);
+                    _loops.Remove(source);
+                    continue;
+                }
+
+                var (vol, _) = Heard(source, 1f);
+                if (Mathf.Abs(vol - vol0) < 1e-3f && Mathf.Abs(source.pitch - pitch0) < 1e-3f) continue;
+                _loops[source] = (id, vol, source.pitch);
+                AudioLine(new[] { ("op", Q("loop_set")), ("id", Q(id)), ("vol", N(vol)), ("pitch", N(source.pitch)) }, null);
+            }
+        }
+
+        /// <summary>
+        /// The level at the player's ears (source volume x PlayOneShot scale x the 3D distance roll-off from the listener) and
+        /// the pan. The mixer group's level is not included (see the report).
+        /// </summary>
+        private (float vol, float pan) Heard(AudioSource source, float volumeScale)
+        {
+            var vol = source.volume * volumeScale;
+            var blend = Mathf.Clamp01(source.spatialBlend);
+            if (blend <= 0f || _listener == null) return (vol, source.panStereo);
+            var listener = _listener.transform;
+            var offset = source.transform.position - listener.position;
+            var d = offset.magnitude;
+            float min = Mathf.Max(1e-3f, source.minDistance), max = Mathf.Max(min, source.maxDistance);
+            float att;
+            switch (source.rolloffMode)
+            {
+                case AudioRolloffMode.Linear:
+                    att = Mathf.Clamp01((max - d) / Mathf.Max(1e-3f, max - min));
+                    break;
+                case AudioRolloffMode.Custom:
+                    var curve = source.GetCustomCurve(AudioSourceCurveType.CustomRolloff);
+                    att = curve != null ? Mathf.Clamp01(curve.Evaluate(Mathf.Clamp01(d / max))) : 1f;
+                    break;
+                default:
+                    att = d <= min ? 1f : min / Mathf.Min(d, max);
+                    break;
+            }
+
+            var side = d > 1e-4f ? Vector3.Dot(offset / d, listener.right) : 0f;
+            return (vol * (1f - blend + blend * att), Mathf.Clamp(side * blend + source.panStereo * (1f - blend), -1f, 1f));
+        }
+
+        private static string ClipPath(AudioClip clip)
+        {
+            var path = AssetDatabase.GetAssetPath(clip);
+            // The rally presenter's chimes are made in code (VolleyRallyPresenter.Chime): no file.
+            return string.IsNullOrEmpty(path) ? "generated:" + clip.name : path;
+        }
+
+        private void Count(AudioClip clip)
+        {
+            var key = ClipPath(clip);
+            _audioCounts[key] = _audioCounts.TryGetValue(key, out var n) ? n + 1 : 1;
+        }
+
+        private void AudioLine((string key, string value)[] fields, GameAudioTap.Kind? kind)
+        {
+            var b = new System.Text.StringBuilder();
+            b.Append("{\"t\":").Append(N(Frame / (float)VolleyHapticRecord.Fps)).Append(",\"f\":").Append(Frame);
+            foreach (var (key, value) in fields) b.Append(",\"").Append(key).Append("\":").Append(value);
+            if (kind == GameAudioTap.Kind.Voice) b.Append(",\"kind\":\"voice\"");
+            else if (kind == GameAudioTap.Kind.Ambient) b.Append(",\"kind\":\"ambient\"");
+            b.Append('}');
+            _audioLog.WriteLine(b.ToString());
+        }
+
+        private static string N(float v) => float.IsFinite(v) ? v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) : "0";
+        private static string Q(string v) => "\"" + (v ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
         public void Abort(string reason)
         {
@@ -790,8 +919,6 @@ namespace GloveBallDemo.Editor
 
         private void Note(VolleyAerialSequence.PlayerTouch touch, string detail)
         {
-            if (Touches(VolleyAerialSequence.PlayerTouch.Receive) > 0 && (touch == VolleyAerialSequence.PlayerTouch.Spike || touch == VolleyAerialSequence.PlayerTouch.Block))
-                _touchesAfterReceive++;
             _touches[touch] = Touches(touch) + 1;
             Debug.Log($"[HapticRecord] frame {Frame} touch {touch} {detail}");
         }
@@ -802,10 +929,11 @@ namespace GloveBallDemo.Editor
         {
             if (Hapbeat.DemoSwitch.DemoPause.IsPaused) Hapbeat.DemoSwitch.DemoPause.Resume();
             GameInputGate.SetBlocked(false);
-            AudioListener.pause = true;
+            // Silent: the listener at volume 0, the editor's master mute, and every source muted, including the ones the game
+            // adds while it plays. The listener is not paused: the game's music only starts with an unpaused listener.
             AudioListener.volume = 0f;
-            foreach (var s in _sources)
-                if (s != null) s.mute = true;
+            foreach (var s in Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                s.mute = true;
             var dt = Time.deltaTime;
             _simTime += dt;
             _mUpdateForearms.Invoke(_drill, null);
@@ -859,6 +987,8 @@ namespace GloveBallDemo.Editor
                     break;
                 case VolleyAerialSequence.PlayerTouch.Receive:
                     _plan = Plan.Receive;
+                    _receiveHeight = destination.y;
+                    _descentFound = false;
                     break;
                 default:
                     return;
@@ -891,11 +1021,15 @@ namespace GloveBallDemo.Editor
 
         private static Pose Blend(Pose a, Pose b, float t) => new Pose(Vector3.Lerp(a.position, b.position, t), Quaternion.Slerp(a.rotation, b.rotation, t));
 
+        /// <summary>
+        /// The ready stance: hands in front of the chest, fingers up, the backs of the hands toward the eye (palms toward the
+        /// net), so the video shows the back of the hand, not open palms seen through the wrist.
+        /// </summary>
         private Pose Ready(bool left, Vector3 eye)
         {
             var s = left ? -1f : 1f;
             var p = eye + F * .34f + Rt * (.19f * s) - Vector3.up * .40f;
-            return new Pose(p, HandRot(F * .8f + Vector3.up * .45f - Rt * (.12f * s), Rt * (.75f * s) + Vector3.up * .55f - F * .1f));
+            return new Pose(p, HandRot(Vector3.up * .9f + F * .3f - Rt * (.1f * s), -F * .9f + Vector3.up * .2f + Rt * (.25f * s)));
         }
 
         private Pose Raised(bool left, Vector3 eye)
@@ -959,12 +1093,17 @@ namespace GloveBallDemo.Editor
             }
             else if (_plan == Plan.Receive)
             {
-                // Forearm platform (joined hands): wrists together under the ball, platform facing up toward the net.
+                // Forearm platform (joined hands) in front of the waist, wrists together, platform facing up toward the net, the
+                // backs of the hands up toward the eye. The game aims the serve at the forearms (LaunchToForearms), but the ball
+                // leaves the server later than the launch is announced, so the platform waits where the ball will come down
+                // through that height (predicted from its flight), at that time. (Meeting the ball at the announced time put the
+                // hands high in the air in front of the eye, like hands floating without a body.)
+                PredictDescent(now);
                 var tc = _planContact;
-                PredictBall(now, tc);
                 var n = (Vector3.up * .85f + F * .5f).normalized;
                 var fingers = (F * .85f - Vector3.up * .5f).normalized;
-                var lift = n * 1.2f * Mathf.Clamp(now - (tc - .1f), 0f, .25f);
+                // The platform lifts through the ball after the touch (a lift before it carried the platform over the ball).
+                var lift = n * 1.2f * Mathf.Clamp(now - tc, 0f, .25f);
                 var pl = new Pose(_planPoint - Rt * .07f + lift - fingers * .04f, HandRot(fingers + Rt * .1f, n));
                 var pr = new Pose(_planPoint + Rt * .07f + lift - fingers * .04f, HandRot(fingers - Rt * .1f, n));
                 var w = Smooth(tc - .7f, tc - .3f, now) * (1f - Smooth(tc + .4f, tc + .9f, now));
@@ -1049,9 +1188,21 @@ namespace GloveBallDemo.Editor
                 look = bp;
                 if (ph == VolleyAerialSequence.RallyPhase.AllyReceive || ph == VolleyAerialSequence.RallyPhase.OpponentReceive) courtWeight = .45f;
                 else if (ph == VolleyAerialSequence.RallyPhase.PlayerSpike && !_rally.PlayerTouched) { courtWeight = .12f; maxPitch = 38f; }
-                else if (_rally.PlayerTouched && (ph == VolleyAerialSequence.RallyPhase.PlayerSpike || ph == VolleyAerialSequence.RallyPhase.OpponentSpike)) { tau = .13f; minPitch = -38f; }
+                else if (_rally.PlayerTouched && (ph == VolleyAerialSequence.RallyPhase.PlayerSpike || ph == VolleyAerialSequence.RallyPhase.OpponentSpike))
+                {
+                    tau = .13f;
+                    minPitch = -38f;
+                    // After a block the eye does not chase the rebound up past the raised hands (their forearms would fill the view).
+                    if (ph == VolleyAerialSequence.RallyPhase.OpponentSpike) maxPitch = 20f;
+                }
                 else if (ph == VolleyAerialSequence.RallyPhase.PlayerServe && !_rally.PlayerTouched) courtWeight = .45f;
-                else if (ph == VolleyAerialSequence.RallyPhase.PlayerReceive && !_rally.PlayerTouched) { minPitch = -40f; tau = .18f; }
+                else if (ph == VolleyAerialSequence.RallyPhase.PlayerReceive && !_rally.PlayerTouched)
+                {
+                    // Follow the serve down to the platform in front of the waist, so the forearms are in view at the touch.
+                    look = Vector3.Lerp(bp, _planPoint, Smooth(_planContact - .7f, _planContact - .2f, _simTime));
+                    minPitch = -55f;
+                    tau = .18f;
+                }
             }
 
             var want = (look - _cam.transform.position).normalized;
@@ -1085,6 +1236,38 @@ namespace GloveBallDemo.Editor
             }
 
             _planPoint = p;
+        }
+
+        /// <summary>
+        /// Receive: when and where the ball, falling, passes the height the game aimed it at (<see cref="_receiveHeight"/>),
+        /// with the same integrator as PhysX; sets the plan's contact time and point.
+        /// </summary>
+        private void PredictDescent(float now)
+        {
+            var ball = ActiveBall;
+            if (ball == null || _rally.PlayerTouched || _descentFound && now > _planContact - .05f) return;
+            Vector3 p = ball.Body.position, v = ball.Body.linearVelocity;
+            if (v.magnitude < 2f)
+            {
+                // Still in the server's hands (or not yet moving): the platform stays down until the serve is in the air.
+                if (!_descentFound) _planContact = Mathf.Max(_planContact, now + .8f);
+                return;
+            }
+
+            var dt = Time.fixedDeltaTime;
+            for (var t = 0f; t < 4f; t += dt)
+            {
+                if (v.y < 0f && p.y <= _receiveHeight)
+                {
+                    _planContact = now + t;
+                    _planPoint = p;
+                    _descentFound = true;
+                    return;
+                }
+
+                v += Physics.gravity * dt;
+                p += v * dt;
+            }
         }
 
         private Vector3 ExpectedBlockPoint()
@@ -1153,12 +1336,16 @@ namespace GloveBallDemo.Editor
             var path = Path.Combine(_frames, $"f{Frame:00000}.png");
             while (_writes.Count(t => !t.IsCompleted) > 12) System.Threading.Thread.Sleep(5);
             _writes.Add(Task.Run(() => File.WriteAllBytes(path, ImageConversion.EncodeArrayToPNG(bytes, GraphicsFormat.R8G8B8_UNorm, VolleyHapticRecord.Width, VolleyHapticRecord.Height))));
+            TrackLoops();
             Frame++;
         }
 
         public void Close()
         {
             if (_relay != null) _relay.EventReported -= OnHaptic;
+            GameAudioTap.Started -= OnAudio;
+            _audioLog?.Dispose();
+            _audioLog = null;
             if (_target != null)
             {
                 _target.Release();

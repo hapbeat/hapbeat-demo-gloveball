@@ -35,6 +35,7 @@ tools/logs/
 /Saved/HapticViewer/*
 !/Saved/HapticViewer/viewer-lib.json
 !/Saved/HapticViewer/viewer-data.json
+!/Saved/HapticViewer/game-audio.jsonl
 !/Saved/HapticViewer/viewer-edits.json
 !/Saved/HapticViewer/versions/
 Assets/Resources/PerformanceTestRunInfo.json

@@ -12,7 +12,7 @@
     "paths": {
       "cues": "Assets/GloveBallDemo/Haptics/volley-cues.json",
       "clips": "Assets/GloveBallDemo/Kits/gloveball-kit/stream-clips",
-      "sounds": "Assets/UltimateGloveBall/Sound"
+      "sounds": "Assets/GloveBallDemo/Audio/BallImpacts"
     },
     "at": [
       "hand",

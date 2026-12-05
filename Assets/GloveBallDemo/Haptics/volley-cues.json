@@ -18,7 +18,7 @@
     "volleyball_impact": {
       "description": "Volleyball / l_arm_collide, r_arm_collide (hand)",
       "sfx": {
-        "sound": "ball_hit_2",
+        "sound": "VolleyballImpact",
         "volume": 1
       },
       "haptics": [
@@ -36,7 +36,7 @@
     "volleyball_body_impact": {
       "description": "Volleyball / body_collide",
       "sfx": {
-        "sound": "ball_hit_1",
+        "sound": "VolleyballImpact",
         "volume": 1
       },
       "haptics": [

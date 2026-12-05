@@ -1425,6 +1425,7 @@ namespace GloveBallDemo.Runtime
                 _spikeAudio.spatialBlend=1f;_spikeAudio.minDistance=2f;_spikeAudio.maxDistance=25f;_spikeAudio.dopplerLevel=0;
             }
             _spikeAudio.transform.position=position;
+            GameAudioTap.OneShot(_spikeAudio,clip,volume);
             _spikeAudio.PlayOneShot(clip,volume);
         }
         void OnDisable()=>CancelFeed();

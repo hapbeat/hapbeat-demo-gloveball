@@ -336,7 +336,7 @@ namespace GloveBallDemo.Runtime
             var clip = !AutoJump ? Clip("jump_cue") : null;
             if (clip == null || _cue == null) return;
             DemoNarration.Apply(_cue);
-            if (Application.isPlaying) _cue.PlayOneShot(clip);
+            if (Application.isPlaying) { GameAudioTap.OneShot(_cue, clip, 1f, GameAudioTap.Kind.Voice); _cue.PlayOneShot(clip); }
         }
 
         void OnGrade(string grade)
@@ -463,7 +463,7 @@ namespace GloveBallDemo.Runtime
             if (digit == 0) return; // the call itself (OnJumpCall) or no call coming
             if (_count != null) _count.text = digit.ToString();
             _countAge = CountdownStep + .15f;
-            if (_beep != null && _cue != null && Application.isPlaying) _cue.PlayOneShot(_beep, BeepVolume);
+            if (_beep != null && _cue != null && Application.isPlaying) { GameAudioTap.OneShot(_cue, _beep, BeepVolume); _cue.PlayOneShot(_beep, BeepVolume); }
         }
 
         /// <summary>Shows the head-locked count and notice while they last (hidden while paused).</summary>
@@ -498,7 +498,7 @@ namespace GloveBallDemo.Runtime
             _voice.Stop();
             DemoNarration.Apply(_voice);
             _voice.clip = clip;
-            if (Application.isPlaying) _voice.Play(); // EditMode verification never plays audio
+            if (Application.isPlaying) { GameAudioTap.Play(_voice, GameAudioTap.Kind.Voice); _voice.Play(); } // EditMode verification never plays audio
         }
 
         /// <summary>The voice clip of line <paramref name="id"/> (also the match's turn calls), or null.</summary>

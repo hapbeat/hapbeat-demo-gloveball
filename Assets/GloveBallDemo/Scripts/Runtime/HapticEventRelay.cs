@@ -188,6 +188,7 @@ namespace GloveBallDemo.Runtime
             voice.pitch = BallFeel.SampleRange(feel.ImpactPitchRange, UnityEngine.Random.value, .1f, 3f);
             voice.volume = Mathf.Clamp01(_audioSource.volume * feel.ImpactVolume * strength *
                 BallFeel.SampleRange(feel.ImpactVolumeRange, UnityEngine.Random.value, 0f, 1f));
+            GameAudioTap.Play(voice);
             voice.Play();
         }
 
@@ -399,6 +400,7 @@ namespace GloveBallDemo.Runtime
 
                 // One shared source keeps the voice count bounded on Quest.
                 _audioSource.transform.position = position;
+                GameAudioTap.OneShot(_audioSource, binding.Clip, Mathf.Clamp01(binding.Volume * gain));
                 _audioSource.PlayOneShot(binding.Clip, Mathf.Clamp01(binding.Volume * gain));
                 return;
             }

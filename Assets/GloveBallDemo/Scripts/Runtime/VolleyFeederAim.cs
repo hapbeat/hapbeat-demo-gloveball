@@ -41,6 +41,7 @@ namespace GloveBallDemo.Runtime
                 _shotSource=gameObject.AddComponent<AudioSource>();_shotSource.playOnAwake=false;
                 _shotSource.spatialBlend=1f;_shotSource.minDistance=2f;_shotSource.maxDistance=25f;_shotSource.dopplerLevel=0f;
             }
+            GameAudioTap.OneShot(_shotSource,ShotClip,ShotVolume);
             _shotSource.PlayOneShot(ShotClip,ShotVolume);
         }
         void LateUpdate()

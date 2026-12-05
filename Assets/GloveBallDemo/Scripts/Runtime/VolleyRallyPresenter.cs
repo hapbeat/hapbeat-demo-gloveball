@@ -183,7 +183,7 @@ namespace GloveBallDemo.Runtime
             _music.volume=Rally.MusicVolume;
             if(_musicFrames<3){_musicFrames++;return;} // the launch tutorial begins within its first two frames
             bool wanted=(_tutorial==null || _tutorial.Running==VolleyTutorial.Course.None) && Rally.Phase!=VolleyAerialSequence.RallyPhase.MatchOver;
-            if(wanted && !_music.isPlaying && !AudioListener.pause)_music.Play();
+            if(wanted && !_music.isPlaying && !AudioListener.pause){GameAudioTap.Play(_music,GameAudioTap.Kind.Ambient);_music.Play();}
             else if(!wanted && _music.isPlaying)_music.Stop();
         }
         /// <summary>A white triangle pointing to +x (the setter label's arrow, turned down).</summary>
@@ -279,7 +279,7 @@ namespace GloveBallDemo.Runtime
             return text;
         }
 
-        void Play(AudioClip clip){if(Application.isPlaying && _audio!=null && clip!=null)_audio.PlayOneShot(clip,ChimeVolume);}
+        void Play(AudioClip clip){if(Application.isPlaying && _audio!=null && clip!=null){GameAudioTap.OneShot(_audio,clip,ChimeVolume);_audio.PlayOneShot(clip,ChimeVolume);}}
         void OnTurn(VolleyAerialSequence.RallyTurn turn)
         {
             _pulse=0f;_outcomeAge=-1f;Refresh();
@@ -287,7 +287,7 @@ namespace GloveBallDemo.Runtime
             var touch=Rally.AnnouncedTouch;
             string id=touch==VolleyAerialSequence.PlayerTouch.Spike ? "turn_spike" : touch==VolleyAerialSequence.PlayerTouch.Block ? "turn_block" : null;
             var clip=id!=null && _tutorial!=null && _tutorial.Running==VolleyTutorial.Course.None ? _tutorial.ClipFor(id) : null;
-            if(clip!=null && Application.isPlaying && _voice!=null){DemoNarration.Apply(_voice);_voice.PlayOneShot(clip);}
+            if(clip!=null && Application.isPlaying && _voice!=null){DemoNarration.Apply(_voice);GameAudioTap.OneShot(_voice,clip,1f,GameAudioTap.Kind.Voice);_voice.PlayOneShot(clip);}
             else Play(turn==VolleyAerialSequence.RallyTurn.Spike ? _spikeChime : _blockChime);
         }
         void OnPoint(bool player,Vector3 position)
