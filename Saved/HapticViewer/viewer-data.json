@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "fps": 30,
-  "frames": 1962,
+  "frames": 1966,
   "video": "full_replay.mp4",
   "events": [
     {
@@ -73,11 +73,17 @@
       "note": "Landing (match: receive, spike and block in the 6 v 6 match (level 2))"
     },
     {
-      "t": 49.6667,
+      "t": 49.6333,
       "name": "volleyball_impact",
       "hand": "left",
       "gain": 1.8,
       "note": "VolleyballLeftImpact (match: receive, spike and block in the 6 v 6 match (level 2))"
+    },
+    {
+      "t": 49.9667,
+      "name": "volleyball_body_impact",
+      "gain": 1,
+      "note": "VolleyballBodyImpact (match: receive, spike and block in the 6 v 6 match (level 2))"
     },
     {
       "t": 50.2,
@@ -86,36 +92,42 @@
       "note": "Landing (match: receive, spike and block in the 6 v 6 match (level 2))"
     },
     {
-      "t": 55.8333,
+      "t": 55.9667,
       "name": "landing",
       "gain": 0.3,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 56.5667,
+      "t": 56.7,
       "name": "volleyball_impact",
       "hand": "right",
       "gain": 1.8,
       "note": "VolleyballRightImpact (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 57.2,
+      "t": 57.3333,
       "name": "landing",
       "gain": 0.6,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 63.4333,
+      "t": 63.5,
       "name": "landing",
       "gain": 0.3,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 63.9,
+      "t": 64.0333,
       "name": "volleyball_impact",
-      "hand": "left",
+      "hand": "right",
       "gain": 1.8,
-      "note": "VolleyballLeftImpact (turns: a spike turn and a block turn (alternating))"
+      "note": "VolleyballRightImpact (turns: a spike turn and a block turn (alternating))"
+    },
+    {
+      "t": 64.4667,
+      "name": "landing",
+      "gain": 0.6,
+      "note": "Landing (turns: a spike turn and a block turn (alternating))"
     }
   ]
 }
