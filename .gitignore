@@ -28,6 +28,15 @@ crashlog.txt
 *_BurstDebugInformation_DoNotShip/
 *_BackUpThisFolder_ButDontShipItWithYourGame/
 tools/logs/
+# Scene recording output (Scripts/record-haptic-clips.ps1). The recording and Studio's edits are kept (small, and a
+# new run cannot make the same take again); the videos and frames stay out (too big for git).
+/Saved/*
+!/Saved/HapticViewer/
+/Saved/HapticViewer/*
+!/Saved/HapticViewer/viewer-lib.json
+!/Saved/HapticViewer/viewer-data.json
+!/Saved/HapticViewer/viewer-edits.json
+!/Saved/HapticViewer/versions/
 Assets/Resources/PerformanceTestRunInfo.json
 Assets/Resources/PerformanceTestRunSettings.json
 

@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "kit": "gloveball-kit",
+  "clips": {
+    "volleyball_impact": {
+      "clip_gain": 1,
+      "loop": false,
+      "description": "from Assets/GloveBallDemo/Kits/gloveball-kit/stream-clips/volleyball_impact.wav"
+    },
+    "landing": {
+      "clip_gain": 1,
+      "loop": false,
+      "description": "from Assets/GloveBallDemo/Kits/gloveball-kit/stream-clips/landing.wav"
+    }
+  },
+  "sounds": {},
+  "cues": {
+    "volleyball_impact": {
+      "description": "Volleyball / l_arm_collide, r_arm_collide (hand)",
+      "sfx": {
+        "sound": "ball_hit_2",
+        "volume": 1
+      },
+      "haptics": [
+        {
+          "clip": "volleyball_impact",
+          "at": "hand",
+          "gain": 1
+        }
+      ],
+      "review": {
+        "haptics": "tentative",
+        "sfx": "tentative"
+      }
+    },
+    "volleyball_body_impact": {
+      "description": "Volleyball / body_collide",
+      "sfx": {
+        "sound": "ball_hit_1",
+        "volume": 1
+      },
+      "haptics": [
+        {
+          "clip": "volleyball_impact",
+          "at": "pos_neck",
+          "gain": 0.578
+        }
+      ],
+      "review": {
+        "haptics": "tentative",
+        "sfx": "tentative"
+      }
+    },
+    "landing": {
+      "description": "Landing",
+      "sfx": null,
+      "haptics": [
+        {
+          "clip": "landing",
+          "at": "pos_neck",
+          "gain": 1
+        }
+      ],
+      "review": {
+        "haptics": "tentative",
+        "sfx": "tentative"
+      }
+    }
+  }
+}

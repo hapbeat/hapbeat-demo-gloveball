@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "project": "volley",
+  "fps": 30,
+  "frames": "Saved/HapticRecord/frames",
+  "log": "Saved/HapticRecord/events.jsonl",
+  "capture": "game",
+  "lib": {
+    "schema_version": 1,
+    "title": "Volley",
+    "project_name": "volley",
+    "paths": {
+      "cues": "Assets/GloveBallDemo/Haptics/volley-cues.json",
+      "clips": "Assets/GloveBallDemo/Kits/gloveball-kit/stream-clips",
+      "sounds": "Assets/UltimateGloveBall/Sound"
+    },
+    "at": [
+      "hand",
+      "pos_neck"
+    ],
+    "families": [
+      {
+        "label": "ボール",
+        "color": "#4ea1ff",
+        "cues": [
+          "volleyball_impact",
+          "volleyball_body_impact"
+        ]
+      },
+      {
+        "label": "ジャンプ",
+        "color": "#ffc83d",
+        "cues": [
+          "landing"
+        ]
+      }
+    ],
+    "moment_rules": {
+      "max": {},
+      "min_gap_s": {},
+      "default_max": null
+    },
+    "record_command": "powershell -ExecutionPolicy Bypass -File Scripts/record-haptic-clips.ps1"
+  },
+  "bindings": [
+    {
+      "source": "unity:7cb2aa7cf0e5f0b4f9bd81d91f72b84a/705f8038e6674c3d8437147352a06089",
+      "cue": "volleyball_impact",
+      "hand": "left"
+    },
+    {
+      "source": "unity:7cb2aa7cf0e5f0b4f9bd81d91f72b84a/0303204a50704402a938dba26c69211a",
+      "cue": "volleyball_impact",
+      "hand": "right"
+    },
+    {
+      "source": "unity:7cb2aa7cf0e5f0b4f9bd81d91f72b84a/a96029e805d649a0bfa815b4b5a0fc2e",
+      "cue": "volleyball_body_impact"
+    },
+    {
+      "source": "unity:800ec09a26742ef4493685205f1df946/857e60c308344d978ba290ded1f3ff53",
+      "cue": "landing"
+    }
+  ]
+}

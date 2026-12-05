@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "title": "Volley",
+  "project_name": "volley",
+  "paths": {
+    "cues": "Assets/GloveBallDemo/Haptics/volley-cues.json",
+    "clips": "Assets/GloveBallDemo/Kits/gloveball-kit/stream-clips",
+    "sounds": "Assets/UltimateGloveBall/Sound"
+  },
+  "at": [
+    "hand",
+    "pos_neck"
+  ],
+  "families": [
+    {
+      "label": "ボール",
+      "color": "#4ea1ff",
+      "cues": [
+        "volleyball_impact",
+        "volleyball_body_impact"
+      ]
+    },
+    {
+      "label": "ジャンプ",
+      "color": "#ffc83d",
+      "cues": [
+        "landing"
+      ]
+    }
+  ],
+  "moment_rules": {
+    "max": {},
+    "min_gap_s": {},
+    "default_max": null
+  },
+  "record_command": "powershell -ExecutionPolicy Bypass -File Scripts/record-haptic-clips.ps1"
+}
