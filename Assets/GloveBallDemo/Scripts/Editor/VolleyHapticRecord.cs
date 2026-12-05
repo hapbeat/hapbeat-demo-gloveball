@@ -281,6 +281,16 @@ namespace GloveBallDemo.Editor
         private const float PitchMax = 32f;
         private const float Lean = .2f;
         private const float SpikeDrop = .5f;
+        /// <summary>No hand goes farther than this from the eye, measured on the floor plane (an arm's reach).</summary>
+        private const float MaxReach = .75f;
+        /// <summary>Where the body steps to: the contact point this far in front of the eye (receive platform, block hands).</summary>
+        private const float ReceiveReach = .40f, BlockReach = .42f;
+        /// <summary>The receive platform at least this far below the eye (waist to chest), not at the chin.</summary>
+        private const float ReceiveDrop = .40f;
+        private const float StepTime = .22f, StepSpeed = 2.2f, MaxStep = 1.6f;
+        private const float BlockStepTime = .07f, BlockStepSpeed = 3f;
+        /// <summary>The highest the eye looks around a block (the forearms come up from below to the hands at the top).</summary>
+        private const float BlockPitchMax = 12f;
 
         private readonly VolleyDrillController _drill;
         private readonly VolleyAerialSequence _rally;
@@ -329,6 +339,8 @@ namespace GloveBallDemo.Editor
         private Pose _prevL, _prevR;
         private bool _havePrevPose;
         private float _blockBlend, _headLean;
+        /// <summary>The body's step on the floor (world), toward a receive or a block, back to the stance after it.</summary>
+        private Vector3 _step, _stepVel;
         private float _receiveHeight;
         private bool _descentFound;
         /// <summary>
@@ -907,7 +919,7 @@ namespace GloveBallDemo.Editor
                 _pReturns.SetValue(drill, drill.Returns + 1);
                 aerial.RegisterPlayerTouch();
                 if (zoned) aerial.NoteTouchZone(zone, tip, touch == VolleyAerialSequence.PlayerTouch.Spike);
-                Note(touch, $"{(hand == _l ? "L" : "R")} in={incoming.magnitude:0.0} out={velocity.magnitude:0.0} zone={zone:0.00} tip={tip} both={bothArms} local={hand.transform.InverseTransformPoint(point).ToString("F3")}");
+                Note(touch, $"{(hand == _l ? "L" : "R")} in={incoming.magnitude:0.0} out={velocity.magnitude:0.0} vin={incoming.ToString("F1")} vout={velocity.ToString("F1")} n={normal.ToString("F2")} zone={zone:0.00} tip={tip} both={bothArms} local={hand.transform.InverseTransformPoint(point).ToString("F3")}");
             }
             else if (aerial.AwaitingPlayerTouch)
             {
@@ -919,8 +931,17 @@ namespace GloveBallDemo.Editor
 
         private void Note(VolleyAerialSequence.PlayerTouch touch, string detail)
         {
+            detail += $" headToL={HeadDistance(_l):0.00} headToR={HeadDistance(_r):0.00} cam={_cam.transform.position:F2}";
             _touches[touch] = Touches(touch) + 1;
             Debug.Log($"[HapticRecord] frame {Frame} touch {touch} {detail}");
+        }
+
+        /// <summary>Horizontal distance (m) from the eye to the hand's wrist.</summary>
+        private float HeadDistance(VolleyTrackedHand hand)
+        {
+            var d = hand.transform.position - _cam.transform.position;
+            d.y = 0f;
+            return d.magnitude;
         }
 
         // ------------------------------------------------------------ Update: the rally part of VolleyDrillController.Update
@@ -968,7 +989,7 @@ namespace GloveBallDemo.Editor
         private void OnLaunch(Vector3 destination, float flight)
         {
             var touch = _rally.CurrentPlayerTouch;
-            Debug.Log($"[HapticRecord] frame {Frame} launch phase={_rally.Phase} awaited={touch} s={flight:0.00}");
+            Debug.Log($"[HapticRecord] frame {Frame} launch phase={_rally.Phase} awaited={touch} s={flight:0.00} dest={destination:F2} head={_drill.Head.position:F2} cam={_cam.transform.position:F2} grounded={_rally.GroundedEye:F2}");
             switch (touch)
             {
                 case VolleyAerialSequence.PlayerTouch.Spike:
@@ -987,7 +1008,8 @@ namespace GloveBallDemo.Editor
                     break;
                 case VolleyAerialSequence.PlayerTouch.Receive:
                     _plan = Plan.Receive;
-                    _receiveHeight = destination.y;
+                    // The game aims at chest height; the platform takes the ball a little lower on its way down (waist to chest).
+                    _receiveHeight = Mathf.Min(destination.y, _rally.GroundedEye.y - ReceiveDrop);
                     _descentFound = false;
                     break;
                 default:
@@ -1017,6 +1039,14 @@ namespace GloveBallDemo.Editor
             if (box == null) return new Pose(centre, rot);
             var local = Quaternion.Inverse(hand.transform.rotation) * (box.transform.TransformPoint(box.center) - hand.transform.position);
             return new Pose(centre - rot * local, rot);
+        }
+
+        /// <summary>The pose pulled back to <see cref="MaxReach"/> from the eye on the floor plane (the height is kept).</summary>
+        private static Pose WithinReach(Pose p, Vector3 eye)
+        {
+            var flat = Vector3.ProjectOnPlane(p.position - eye, Vector3.up);
+            if (flat.magnitude <= MaxReach) return p;
+            return new Pose(p.position - flat + flat.normalized * MaxReach, p.rotation);
         }
 
         private static Pose Blend(Pose a, Pose b, float t) => new Pose(Vector3.Lerp(a.position, b.position, t), Quaternion.Slerp(a.rotation, b.rotation, t));
@@ -1049,7 +1079,20 @@ namespace GloveBallDemo.Editor
                 leanTarget = now > _planContact - 1.1f && now < _planContact + .6f ? -Lean : 0f;
             _headLean = Mathf.MoveTowards(_headLean, leanTarget, (1f / fps) * .5f);
             var leanLocal = _cam.transform.parent.InverseTransformDirection(Rt) * _headLean;
-            _cam.transform.localPosition = new Vector3(0, HeadHeight, 0) + leanLocal;
+            var stanceLocal = new Vector3(0, HeadHeight, 0) + leanLocal;
+            // The body steps under the ball: the receive platform and the block hands stay in front of the eye at an arm's
+            // reach, instead of the hands going out to where the ball is (hands a metre or more away, without a body).
+            // Only points fixed in the world (the ball's descent, the block's planned point) are stepped to; the game's
+            // expected block point follows the eye and would never be reached.
+            var stanceEye = _cam.transform.parent.TransformPoint(stanceLocal);
+            var stepTarget = Vector3.zero;
+            if (_plan == Plan.Receive) stepTarget = _descentFound ? Vector3.ProjectOnPlane(_planPoint - stanceEye, Vector3.up) - F * ReceiveReach : _step;
+            else if (_plan == Plan.Block) stepTarget = Vector3.ProjectOnPlane(_planPoint - stanceEye, Vector3.up) - F * BlockReach;
+            stepTarget = Vector3.ClampMagnitude(stepTarget, MaxStep);
+            // The block's spike arrives about 0.2 s after it is announced: the head pulls back quickly (as a blocker's does).
+            var block = _plan == Plan.Block;
+            _step = Vector3.SmoothDamp(_step, stepTarget, ref _stepVel, block ? BlockStepTime : StepTime, block ? BlockStepSpeed : StepSpeed, 1f / fps);
+            _cam.transform.localPosition = stanceLocal + _cam.transform.parent.InverseTransformDirection(_step);
             var eye = _cam.transform.position;
 
             Pose left = Ready(true, eye), right = Ready(false, eye);
@@ -1100,10 +1143,14 @@ namespace GloveBallDemo.Editor
                 // hands high in the air in front of the eye, like hands floating without a body.)
                 PredictDescent(now);
                 var tc = _planContact;
-                var n = (Vector3.up * .85f + F * .5f).normalized;
-                var fingers = (F * .85f - Vector3.up * .5f).normalized;
+                // The platform faces almost straight up (the game's joined-hands surface is normal to the fingers): the receive
+                // is about a metre from the net, and a platform tilted 30 degrees toward it sent the pass low into the net
+                // (the bounce doubles the tilt); this one sends it up (the game then lets it drop on our side: no teammate
+                // plays a pass this close to the net).
+                var fingers = (F * .99f - Vector3.up * .12f).normalized;
+                var n = Vector3.ProjectOnPlane(Vector3.up, fingers).normalized;
                 // The platform lifts through the ball after the touch (a lift before it carried the platform over the ball).
-                var lift = n * 1.2f * Mathf.Clamp(now - tc, 0f, .25f);
+                var lift = n * 2f * Mathf.Clamp(now - tc, 0f, .2f);
                 var pl = new Pose(_planPoint - Rt * .07f + lift - fingers * .04f, HandRot(fingers + Rt * .1f, n));
                 var pr = new Pose(_planPoint + Rt * .07f + lift - fingers * .04f, HandRot(fingers - Rt * .1f, n));
                 var w = Smooth(tc - .7f, tc - .3f, now) * (1f - Smooth(tc + .4f, tc + .9f, now));
@@ -1120,16 +1167,20 @@ namespace GloveBallDemo.Editor
                      || (_rally.Mode == VolleyAerialSequence.RallyMode.Match && _rally.RoleTouch == VolleyAerialSequence.PlayerTouch.Block && airborne))
             {
                 var point = _plan == Plan.Block ? _planPoint : ExpectedBlockPoint();
+                // Until the spike is announced, the raised hands wait an arm's reach out (the expected point is just in front
+                // of the eye, where the forearms hang down across the view); then the head pulls back from the planned point.
+                if (_plan != Plan.Block) point += F * Mathf.Max(0f, BlockReach - Vector3.Dot(point - eye, F));
                 var tc = _plan == Plan.Block ? _planContact : now + 10f;
-                // Fingers tilted 40 degrees forward: the forearm (along the wrist's back axis) then points back down toward the
-                // shoulder, so it comes up into the view from below as a real arm does, instead of hanging across the frame.
-                var tilt = 40f * Mathf.Deg2Rad;
+                // Fingers tilted 20 degrees forward: the forearm (along the wrist's back axis) points down toward the shoulder,
+                // so it comes up into the view from below as a real arm does. (Tilted 40 degrees, the forearm ran back past
+                // the eye and crossed the view from the upper corner.)
+                var tilt = 20f * Mathf.Deg2Rad;
                 var palm = F * Mathf.Cos(tilt) - Vector3.up * Mathf.Sin(tilt);
                 var fingers = Vector3.up * Mathf.Cos(tilt) + F * Mathf.Sin(tilt);
                 var press = F * Mathf.Clamp(now - (tc - .12f), 0f, .25f) * 1.2f;
                 // The fingers lean in a little, so the forearms (drawn by the game during a block) run out toward the shoulders.
-                var bl = BoxAt(_l, point - Rt * .115f + press, HandRot(fingers + Rt * .25f, -palm));
-                var br = BoxAt(_r, point + Rt * .115f + press, HandRot(fingers - Rt * .25f, -palm));
+                var bl = BoxAt(_l, point - Rt * .115f + press, HandRot(fingers + Rt * .12f, -palm));
+                var br = BoxAt(_r, point + Rt * .115f + press, HandRot(fingers - Rt * .12f, -palm));
                 // Arms go up with the jump, held through the contact, come down on landing.
                 var target = airborne || (_plan == Plan.Block && now < tc + .3f) ? 1f : 0f;
                 if (_rally.Phase == VolleyAerialSequence.RallyPhase.OpponentReceive) target = 0f;
@@ -1146,6 +1197,9 @@ namespace GloveBallDemo.Editor
                 right = Blend(right, br, w);
                 if (_plan == Plan.Block && now > tc + 1.2f) _plan = Plan.None;
             }
+
+            left = WithinReach(left, eye);
+            right = WithinReach(right, eye);
 
             // Velocity from the actual motion (includes the jump's lift), like tracked hands.
             var fdt = Mathf.Max(1e-4f, Time.deltaTime);
@@ -1180,7 +1234,7 @@ namespace GloveBallDemo.Editor
                 var bpnt = _plan == Plan.Block ? _planPoint : ExpectedBlockPoint();
                 look = Vector3.Lerp(release, bpnt, airborne ? .35f : .2f);
                 tau = .2f;
-                maxPitch = 20f;
+                maxPitch = BlockPitchMax;
             }
             else if (vb != null)
             {
@@ -1193,7 +1247,7 @@ namespace GloveBallDemo.Editor
                     tau = .13f;
                     minPitch = -38f;
                     // After a block the eye does not chase the rebound up past the raised hands (their forearms would fill the view).
-                    if (ph == VolleyAerialSequence.RallyPhase.OpponentSpike) maxPitch = 20f;
+                    if (ph == VolleyAerialSequence.RallyPhase.OpponentSpike) maxPitch = BlockPitchMax;
                 }
                 else if (ph == VolleyAerialSequence.RallyPhase.PlayerServe && !_rally.PlayerTouched) courtWeight = .45f;
                 else if (ph == VolleyAerialSequence.RallyPhase.PlayerReceive && !_rally.PlayerTouched)

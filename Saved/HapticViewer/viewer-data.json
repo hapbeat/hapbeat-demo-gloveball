@@ -53,40 +53,40 @@
       "note": "Landing (match: receive in the 6 v 6 match (level 2))"
     },
     {
-      "t": 46.7,
+      "t": 46.7333,
       "name": "volleyball_impact",
       "hand": "left",
       "gain": 1,
       "note": "VolleyballLeftImpact (match: receive in the 6 v 6 match (level 2))"
     },
     {
-      "t": 46.7,
+      "t": 46.7333,
       "name": "volleyball_impact",
       "hand": "right",
       "gain": 1,
       "note": "VolleyballRightImpact (match: receive in the 6 v 6 match (level 2))"
     },
     {
-      "t": 52.8667,
+      "t": 52.9,
       "name": "landing",
       "gain": 0.3,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 53.6,
+      "t": 53.6333,
       "name": "volleyball_impact",
       "hand": "right",
       "gain": 1.8,
       "note": "VolleyballRightImpact (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 54.2333,
+      "t": 54.2667,
       "name": "landing",
       "gain": 0.6,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 60.5333,
+      "t": 60.5667,
       "name": "landing",
       "gain": 0.3,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"
@@ -99,7 +99,7 @@
       "note": "VolleyballRightImpact (turns: a spike turn and a block turn (alternating))"
     },
     {
-      "t": 61.5,
+      "t": 61.5333,
       "name": "landing",
       "gain": 0.6,
       "note": "Landing (turns: a spike turn and a block turn (alternating))"

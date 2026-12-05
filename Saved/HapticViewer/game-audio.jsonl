@@ -1,4 +1,4 @@
-{"t":0,"f":0,"op":"loop_start","id":"Volley Drill - Receive#-11036","clip":"Assets/GloveBallDemo/Audio/Music/energetic_bigbeat_drum_loop.wav","vol":0.1,"pitch":1,"pan":0,"offset":0.6613,"src":"Volley Drill - Receive","kind":"ambient"}
+{"t":0,"f":0,"op":"loop_start","id":"Volley Drill - Receive#-11036","clip":"Assets/GloveBallDemo/Audio/Music/energetic_bigbeat_drum_loop.wav","vol":0.1,"pitch":1,"pan":0,"offset":0.5546,"src":"Volley Drill - Receive","kind":"ambient"}
 {"t":1.7667,"f":53,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/Narration/ja/turn_block.wav","vol":0.5,"pitch":1,"pan":0,"src":"Volley Drill - Receive","kind":"voice"}
 {"t":3.9333,"f":118,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.1737,"pitch":1,"pan":0.9821,"src":"Opponent spike audio"}
 {"t":5.4667,"f":164,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.191,"pitch":1,"pan":-0.179,"src":"Opponent spike audio"}
@@ -18,14 +18,13 @@
 {"t":37.7,"f":1131,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.1543,"pitch":1,"pan":-0.0088,"src":"Opponent spike audio"}
 {"t":40.0333,"f":1201,"op":"oneshot","clip":"generated:Point lost","vol":0.6,"pitch":1,"pan":0,"src":"Volley Drill - Receive"}
 {"t":44.2333,"f":1327,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.1543,"pitch":1,"pan":-0.0087,"src":"Opponent spike audio"}
-{"t":46.7,"f":1401,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.6601,"pitch":1.0182,"pan":-0.0627,"src":"Ball impact voice 0"}
-{"t":47.4333,"f":1423,"op":"oneshot","clip":"generated:Point lost","vol":0.6,"pitch":1,"pan":0,"src":"Volley Drill - Receive"}
-{"t":49.4667,"f":1484,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/Narration/ja/turn_spike.wav","vol":0.5,"pitch":1,"pan":0,"src":"Volley Drill - Receive","kind":"voice"}
-{"t":53.6,"f":1608,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":1,"pitch":1.0218,"pan":-0.7762,"src":"Ball impact voice 1"}
-{"t":54.8,"f":1644,"op":"oneshot","clip":"generated:Point lost","vol":0.6,"pitch":1,"pan":0,"src":"Volley Drill - Receive"}
-{"t":57.0333,"f":1711,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/Narration/ja/turn_block.wav","vol":0.5,"pitch":1,"pan":0,"src":"Volley Drill - Receive","kind":"voice"}
-{"t":59.6333,"f":1789,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.7933,"pitch":1,"pan":-0.5725,"src":"Opponent spike audio"}
-{"t":60.8333,"f":1825,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.7692,"pitch":1,"pan":0.0332,"src":"Opponent spike audio"}
-{"t":61.0333,"f":1831,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":1,"pitch":0.9919,"pan":-0.013,"src":"Ball impact voice 2"}
-{"t":62.1333,"f":1864,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.2405,"pitch":1,"pan":-0.0032,"src":"Opponent spike audio"}
-{"t":62.1333,"f":1864,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/Narration/ja/turn_block.wav","vol":0.5,"pitch":1,"pan":0,"src":"Volley Drill - Receive","kind":"voice"}
+{"t":46.7333,"f":1402,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.6606,"pitch":1.0182,"pan":-0.1134,"src":"Ball impact voice 0"}
+{"t":47.8333,"f":1435,"op":"oneshot","clip":"generated:Point lost","vol":0.6,"pitch":1,"pan":0,"src":"Volley Drill - Receive"}
+{"t":49.5,"f":1485,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/Narration/ja/turn_spike.wav","vol":0.5,"pitch":1,"pan":0,"src":"Volley Drill - Receive","kind":"voice"}
+{"t":53.6333,"f":1609,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":1,"pitch":1.0218,"pan":-0.7766,"src":"Ball impact voice 1"}
+{"t":54.8333,"f":1645,"op":"oneshot","clip":"generated:Point lost","vol":0.6,"pitch":1,"pan":0,"src":"Volley Drill - Receive"}
+{"t":57.0667,"f":1712,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/Narration/ja/turn_block.wav","vol":0.5,"pitch":1,"pan":0,"src":"Volley Drill - Receive","kind":"voice"}
+{"t":59.6667,"f":1790,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.7933,"pitch":1,"pan":-0.5725,"src":"Opponent spike audio"}
+{"t":60.8667,"f":1826,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":0.7692,"pitch":1,"pan":0.0331,"src":"Opponent spike audio"}
+{"t":61.0333,"f":1831,"op":"oneshot","clip":"Assets/GloveBallDemo/Audio/BallImpacts/VolleyballImpact.wav","vol":1,"pitch":0.9919,"pan":-0.3004,"src":"Ball impact voice 2"}
+{"t":61.3667,"f":1841,"op":"oneshot","clip":"generated:Point won","vol":0.6,"pitch":1,"pan":0,"src":"Volley Drill - Receive"}
