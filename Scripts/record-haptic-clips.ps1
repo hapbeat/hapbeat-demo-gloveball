@@ -1,6 +1,5 @@
 # The Scene recording of Volley (Hapbeat Studio's Scene tab; the demo page's PV is cut from it): a scripted player in
-# VolleyBlock-codex.unity (the 6 v 6 match at level 2: receive; then the alternating turns: a spike turn and
-# a block turn) rendered at a fixed 30 fps, 1280x720, from the player's eye (no sound, nothing sent to Hapbeat devices;
+# VolleyBlock-codex.unity (the game's tutorial as it runs: the RECEIVE course, then the SPIKE + BLOCK course) rendered at a fixed 30 fps, 1280x720, from the player's eye (no sound, nothing sent to Hapbeat devices;
 # VolleyHapticRecord, which fails if a take never fires its cues), with every sound the game starts (as the player would
 # hear it) in Saved\HapticViewer\game-audio.jsonl. It writes the recording log and frames under
 # Saved\HapticRecord, then `hapbeat-helper scene session` (hapbeat-scene.json) checks the log against the cue table

@@ -24,10 +24,11 @@ namespace GloveBallDemo.Editor
     /// <summary>
     /// The Scene recording of Volley (Hapbeat Studio's Scene tab; the demo page's PV is cut from it): a scripted player in
     /// VolleyBlock-codex.unity, rendered at a fixed 30 fps from the player's eye at 1280x720 (no sound, nothing sent to
-    /// Hapbeat devices, no slow motion). Two takes: the 6 v 6 match at level 2 (the player neither blocks nor spikes until the
-    /// opponent wins a point, so the opponent serves and the player receives) and the
-    /// alternating turns (a spike turn and a block turn); a take that fires anything outside its expect / allow cues fails
-    /// the check.
+    /// Hapbeat devices, no slow motion). The game's own tutorial (VolleyTutorial), course by course from its first step, as
+    /// it runs on the headset: RECEIVE (their practice serves to the player's spot at the back, a pass a teammate can set),
+    /// then SPIKE + BLOCK (a spike into their court, then a block); the tutorial places the player, launches the balls,
+    /// judges the reps and speaks; the script only moves the player's hands and head. A take that fires anything outside
+    /// its expect / allow cues fails the check.
     ///
     /// There is no headset, and VolleyDrillController's own Update / FixedUpdate are gated on an XR head device, so the
     /// drill is disabled and those two methods are replicated here (tracking forced ready) through PlayerLoop systems,
@@ -106,7 +107,7 @@ namespace GloveBallDemo.Editor
                 m.gameObject.SetActive(false);
             foreach (var a in Object.FindObjectsByType<AudioSource>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 a.mute = true;
-            // The recording plays the game, not its first-start tutorial.
+            // The takes start the tutorial themselves (each course on the recording's frame), not the first start.
             foreach (var t in Object.FindObjectsByType<VolleyTutorial>(FindObjectsInactive.Include, FindObjectsSortMode.None))
                 t.StartOnLaunch = false;
             SessionState.SetBool(ActiveKey, true);
@@ -321,6 +322,7 @@ namespace GloveBallDemo.Editor
         private float _stageClock;
         private float _settled = -1f;
         private string _take;
+        private string _tutorialStep;
         private HashSet<string> _takeExpect;
         private HashSet<string> _takeFired;
         private readonly Dictionary<VolleyAerialSequence.PlayerTouch, int> _touches = new Dictionary<VolleyAerialSequence.PlayerTouch, int>();
@@ -332,8 +334,14 @@ namespace GloveBallDemo.Editor
         private Plan _plan = Plan.None;
         private float _planContact;
         private Vector3 _planPoint, _swingDir;
+        /// <summary>The ball's velocity at the strike's contact time (predicted with the point).</summary>
+        private Vector3 _planVelocity;
         private bool _aimChosen;
         private float _simTime;
+        /// <summary>Game time (Time.time) minus <see cref="_simTime"/>: a physics step's time on the script's clock.</summary>
+        private float _timeOffset;
+        private Vector3 _fixedL, _fixedR;
+        private bool _haveFixedPose;
         private Vector3 _lookDir;
         private bool _haveLook;
         private Pose _prevL, _prevR;
@@ -343,12 +351,9 @@ namespace GloveBallDemo.Editor
         private Vector3 _step, _stepVel;
         private float _receiveHeight;
         private bool _descentFound;
-        /// <summary>
-        /// In the match, the player neither blocks nor spikes until the opponent wins a point: the opponent then serves, so
-        /// the player receives.
-        /// </summary>
-        private bool _letAttacksThrough;
-        private int _opponentScoreAtStart;
+        /// <summary>The game's tutorial, run course by course from its first step (the recording's takes).</summary>
+        private VolleyTutorial _tutorial;
+        private bool _tutorialDone;
         private int _outcomeSerial;
 
         public bool Flushed
@@ -398,10 +403,17 @@ namespace GloveBallDemo.Editor
             // Determinism.
             UnityEngine.Random.InitState(VolleyHapticRecord.Seed);
 
-            // The game, not its tutorial or menus.
+            // The game's tutorial, started by the takes (not at launch, so each course starts on the recording's frame), no menus.
             VolleyTutorial.SkipLaunchTutorial();
             foreach (var tutorial in Object.FindObjectsByType<VolleyTutorial>(FindObjectsSortMode.None))
                 if (tutorial.Running != VolleyTutorial.Course.None) tutorial.Stop(false);
+            _tutorial = Object.FindAnyObjectByType<VolleyTutorial>();
+            if (_tutorial == null) throw new InvalidOperationException("no VolleyTutorial in the scene");
+            _tutorial.Finished += _ => _tutorialDone = true;
+            _rally.TurnRepResolved += (block, success) =>
+                Debug.Log($"[HapticRecord] frame {Frame} rep {(block ? "block" : "spike")} success={success} step={_tutorial.Step} count={_tutorial.Count}");
+            _rally.PointScored += (player, position) =>
+                Debug.Log($"[HapticRecord] frame {Frame} point {(player ? "us" : "them")} at {position:F2} (from the net {Vector3.Dot(position - NetCentre, F):0.00} m, side {Vector3.Dot(position - NetCentre, Rt):0.00} m)");
             foreach (var menu in Object.FindObjectsByType<VolleyHandMenu>(FindObjectsSortMode.None)) menu.enabled = false;
             _rally.FaceShotChance = 0f;
             // AUTO JUMP (the game's option): the jump starts when the rally schedules it.
@@ -574,47 +586,46 @@ namespace GloveBallDemo.Editor
                 Debug.Log($"[HapticRecord] frame {Frame} outcome \"{_rally.Outcome}\" you={_rally.PlayerScore} opp={_rally.OpponentScore}");
             }
 
+            if (_tutorial.Running != VolleyTutorial.Course.None && _tutorial.Step != _tutorialStep)
+            {
+                _tutorialStep = _tutorial.Step;
+                Debug.Log($"[HapticRecord] frame {Frame} tutorial step {_tutorialStep} ({_tutorial.Running}, mode {_rally.Mode})");
+            }
+
             switch (_stage)
             {
                 case 0:
-                    // The 6 v 6 match at level 2: the player receives.
-                    _rally.PlayerInvolvement = VolleyAerialSequence.Involvement.AddReceiveServe;
-                    _rally.SetMode(VolleyAerialSequence.RallyMode.Match);
-                    _letAttacksThrough = true;
-                    _opponentScoreAtStart = _rally.OpponentScore;
+                    // RECEIVE's tutorial (PASS): their practice serves to the player's spot at the back, one pass a teammate can set.
                     _stable = 0f;
                     _recording = true;
                     Frame = 0;
                     HapbeatSceneLog.Begin(VolleyHapticRecord.Project, VolleyHapticRecord.Fps);
                     BeginAudioLog();
-                    BeginTake("match: receive in the 6 v 6 match (level 2)",
-                        new[] { "volleyball_impact" }, new[] { "volleyball_body_impact", "landing" });
+                    BeginTake("tutorial: receive", new[] { "volleyball_impact" }, new[] { "volleyball_body_impact", "landing" });
+                    _tutorialDone = false;
+                    _tutorial.Begin(VolleyTutorial.Course.Receive);
                     _stage = 1;
                     break;
                 case 1:
-                    if (_letAttacksThrough && _rally.OpponentScore > _opponentScoreAtStart) _letAttacksThrough = false;
-                    // The player starts in the front row; a serve needs side-outs that rotate them to the back right, which the
-                    // match does not always reach before it ends, so the take does not wait for one. It ends after the first
-                    // receive (the scripted pass rarely reaches the setter, so no spike follows it).
-                    if (_settled < 0f && Touches(VolleyAerialSequence.PlayerTouch.Receive) > 0) _settled = _stageClock;
-                    if ((_settled >= 0f && _stageClock - _settled > 2.5f) || _stageClock > 75f)
+                    // The course ends with its goal met (the tutorial then starts the match): after the pass has played out.
+                    if (_settled < 0f && (_tutorialDone || _tutorial.Running == VolleyTutorial.Course.None)) _settled = _stageClock;
+                    if ((_settled >= 0f && _stageClock - _settled > 1.5f) || _stageClock > 150f)
                     {
                         EndTake();
-                        _letAttacksThrough = false;
-                        // The alternating turns: a spike turn first, then a block turn.
-                        _rally.FirstTurn = VolleyAerialSequence.RallyTurn.Spike;
-                        _rally.SetMode(VolleyAerialSequence.RallyMode.Alternate);
+                        _tutorial.Stop(false);
                         _plan = Plan.None;
-                        BeginTake("turns: a spike turn and a block turn (alternating)",
-                            new[] { "volleyball_impact", "landing" }, new[] { "volleyball_body_impact" });
+                        // SPIKE + BLOCK's tutorial: a spike into their court, then a block (AUTO JUMP on: the game skips the
+                        // jump practice, there is no ball in it).
+                        BeginTake("tutorial: spike and block", new[] { "volleyball_impact", "landing" }, new[] { "volleyball_body_impact" });
+                        _tutorialDone = false;
+                        _tutorial.Begin(VolleyTutorial.Course.SpikeBlock);
                         _stage = 2;
                     }
 
                     break;
                 case 2:
-                    if (_settled < 0f && Touches(VolleyAerialSequence.PlayerTouch.Spike) > 0 && Touches(VolleyAerialSequence.PlayerTouch.Block) > 0)
-                        _settled = _stageClock;
-                    if ((_settled >= 0f && _stageClock - _settled > 1.5f) || _stageClock > 45f)
+                    if (_settled < 0f && (_tutorialDone || _tutorial.Running == VolleyTutorial.Course.None)) _settled = _stageClock;
+                    if ((_settled >= 0f && _stageClock - _settled > 1.5f) || _stageClock > 150f)
                     {
                         EndTake();
                         _recording = false;
@@ -770,6 +781,7 @@ namespace GloveBallDemo.Editor
         {
             var drill = _drill;
             var aerial = _rally;
+            PoseStrikeForStep();
             _l.BeginPhysicsSample();
             _r.BeginPhysicsSample();
             var swing = (Vector3[][])_fSwing.GetValue(drill);
@@ -957,6 +969,7 @@ namespace GloveBallDemo.Editor
                 s.mute = true;
             var dt = Time.deltaTime;
             _simTime += dt;
+            _timeOffset = Time.time - _simTime;
             _mUpdateForearms.Invoke(_drill, null);
             var ball = ActiveBall;
             if (ball != null)
@@ -993,12 +1006,11 @@ namespace GloveBallDemo.Editor
             switch (touch)
             {
                 case VolleyAerialSequence.PlayerTouch.Spike:
-                    if (_letAttacksThrough) return;
                     _plan = Plan.Spike;
                     _aimChosen = false;
+                    _planVelocity = Vector3.down * 6f;
                     break;
                 case VolleyAerialSequence.PlayerTouch.Block:
-                    if (_letAttacksThrough) return;
                     _plan = Plan.Block;
                     break;
                 case VolleyAerialSequence.PlayerTouch.Serve:
@@ -1069,6 +1081,81 @@ namespace GloveBallDemo.Editor
             return new Pose(p, HandRot(Vector3.up * .9f + F * .25f + Rt * (.12f * s), -F + Vector3.up * .1f));
         }
 
+        /// <summary>
+        /// The spike / serve: the right hand raised with the jump, cocked above the right ear, struck through the ball along
+        /// the chosen direction, followed through; the left hand tucked. <paramref name="predict"/>: in a physics step, where
+        /// the ball's state is that step's, the contact point is predicted from it (in a frame the ball is up to a step old).
+        /// </summary>
+        private void Strike(float now, Vector3 eye, bool predict, ref Pose left, ref Pose right)
+        {
+            var serve = _plan == Plan.Serve;
+            var tc = _planContact + (serve ? ServeDelay : SpikeDelay);
+            var speed = serve ? ServeSwingSpeed : SwingSpeed;
+            if (predict) PredictBall(now, tc);
+
+            if (!_aimChosen && now > tc - .3f)
+            {
+                _swingDir = ChooseSpikeDirection(_planPoint);
+                _aimChosen = true;
+            }
+
+            var dir = _aimChosen ? _swingDir : (F * .9f - Vector3.up * .42f).normalized;
+            var cocked = new Pose(eye + Rt * .27f + Vector3.up * .36f - F * .04f, HandRot(Vector3.up * .8f - F * .45f + Rt * .1f, -F * .8f - Vector3.up * .5f));
+            // The contact box's centre (the palm) runs through the predicted ball point at the contact time, the palm facing
+            // the ball as it comes at the moving hand (against the ball's velocity relative to the hand). With the palm along
+            // the swing, the falling ball came at the hand from above and first met the (assist-widened) box past the
+            // fingertips: a tip. The shot follows the swing, not the palm (SpikeShot). The box sits 7 cm up the fingers from
+            // the ball, so the ball meets the lower palm with room for a step's timing either way (a tip is past 85 %).
+            var toward = _planVelocity - dir * speed;
+            var palmBack = toward.sqrMagnitude > 1e-4f ? toward.normalized : -dir;
+            var strikeFingers = Vector3.ProjectOnPlane(Vector3.up, palmBack).normalized;
+            var line = BoxAt(_r, _planPoint + strikeFingers * .07f + dir * speed * (now - tc), HandRot(strikeFingers, palmBack));
+            var follow = new Pose(eye + F * .48f + Rt * .10f - Vector3.up * .20f, HandRot(F * .8f - Vector3.up * .55f, Vector3.up * .7f - F * .2f + Rt * .3f));
+            var up = Smooth(tc - .95f, tc - .55f, now);
+            right = Blend(right, Raised(false, eye), up);
+            right = Blend(right, cocked, Smooth(tc - .5f, tc - .22f, now));
+            right = Blend(right, line, Smooth(tc - .2f, tc - .09f, now));
+            right = Blend(right, follow, Smooth(tc + .03f, tc + .25f, now));
+            var tuck = new Pose(eye + F * .30f - Rt * .26f - Vector3.up * .32f, HandRot(F * .7f + Vector3.up * .3f + Rt * .3f, -Rt * .6f + Vector3.up * .6f));
+            left = Blend(left, Raised(true, eye), up);
+            left = Blend(left, tuck, Smooth(tc - .45f, tc - .15f, now));
+            left = Blend(left, Ready(true, eye), Smooth(tc + .5f, tc + 1.0f, now));
+            right = Blend(right, Ready(false, eye), Smooth(tc + .9f, tc + 1.4f, now));
+        }
+
+        /// <summary>
+        /// Before each physics step's contact test: the strike posed at that step's time. The contact test sweeps the hand
+        /// from the last step's pose to this one, 50 times a second; posed only per rendered frame (30 Hz), the hand jumped
+        /// 0.23 m between tests at the swing speed and the ball met it near the fingertips (counted as a tip).
+        /// </summary>
+        private void PoseStrikeForStep()
+        {
+            if (_plan != Plan.Spike && _plan != Plan.Serve)
+            {
+                _haveFixedPose = false;
+                return;
+            }
+
+            var now = Time.fixedTime - _timeOffset;
+            var eye = _cam.transform.position;
+            Pose left = Ready(true, eye), right = Ready(false, eye);
+            Strike(now, eye, true, ref left, ref right);
+            left = WithinReach(left, eye);
+            right = WithinReach(right, eye);
+            var dt = Time.fixedDeltaTime;
+            if (_haveFixedPose)
+            {
+                SetAuto(_l, "Velocity", Vector3.ClampMagnitude((left.position - _fixedL) / dt, _l.MaximumHandSpeed));
+                SetAuto(_r, "Velocity", Vector3.ClampMagnitude((right.position - _fixedR) / dt, _r.MaximumHandSpeed));
+            }
+
+            _fixedL = left.position;
+            _fixedR = right.position;
+            _haveFixedPose = true;
+            _l.transform.SetPositionAndRotation(left.position, left.rotation);
+            _r.transform.SetPositionAndRotation(right.position, right.rotation);
+        }
+
         public void OnPreLate()
         {
             var now = _simTime;
@@ -1100,39 +1187,9 @@ namespace GloveBallDemo.Editor
 
             if (_plan == Plan.Spike || _plan == Plan.Serve)
             {
-                var serve = _plan == Plan.Serve;
-                var tc = _planContact + (serve ? ServeDelay : SpikeDelay);
-                var speed = serve ? ServeSwingSpeed : SwingSpeed;
-                PredictBall(now, tc);
-
-                if (!_aimChosen && now > tc - .3f)
-                {
-                    _swingDir = ChooseSpikeDirection(_planPoint);
-                    _aimChosen = true;
-                }
-
-                var dir = _aimChosen ? _swingDir : (F * .9f - Vector3.up * .42f).normalized;
-                // Right hand: raise with the jump, cock above the right ear, strike through the ball, follow through.
-                var cocked = new Pose(eye + Rt * .27f + Vector3.up * .36f - F * .04f, HandRot(Vector3.up * .8f - F * .45f + Rt * .1f, -F * .8f - Vector3.up * .5f));
-                // TODO: the game counts these spikes as tips (VolleyDrillController.HandZone: the ball meets the hand past 85 %
-                // of the way to the fingertips; the touch log shows it about 0.26 m from the wrist along +Z or to the side).
-                // Neither moving the hand along the fingers (+-0.06..0.15 m), cocking it behind the head, nor turning the fingers
-                // in changed that. Not yet checked: the hand is posed once per rendered frame (30 Hz, 0.23 m per frame at the
-                // swing speed) while the replicated FixedUpdate (50 Hz) reads the previous frame's pose, and the predicted ball
-                // position at the contact time. Fix the timing of the pose before changing the swing again.
-                var line = BoxAt(_r, _planPoint + dir * speed * (now - tc), HandRot(Vector3.ProjectOnPlane(Vector3.up, dir) + dir * .15f, -dir));
-                var follow = new Pose(eye + F * .48f + Rt * .10f - Vector3.up * .20f, HandRot(F * .8f - Vector3.up * .55f, Vector3.up * .7f - F * .2f + Rt * .3f));
-                var up = Smooth(tc - .95f, tc - .55f, now);
-                right = Blend(right, Raised(false, eye), up);
-                right = Blend(right, cocked, Smooth(tc - .5f, tc - .22f, now));
-                right = Blend(right, line, Smooth(tc - .2f, tc - .09f, now));
-                right = Blend(right, follow, Smooth(tc + .03f, tc + .25f, now));
-                var tuck = new Pose(eye + F * .30f - Rt * .26f - Vector3.up * .32f, HandRot(F * .7f + Vector3.up * .3f + Rt * .3f, -Rt * .6f + Vector3.up * .6f));
-                left = Blend(left, Raised(true, eye), up);
-                left = Blend(left, tuck, Smooth(tc - .45f, tc - .15f, now));
-                left = Blend(left, Ready(true, eye), Smooth(tc + .5f, tc + 1.0f, now));
-                right = Blend(right, Ready(false, eye), Smooth(tc + .9f, tc + 1.4f, now));
-                if (now > tc + 1.4f) _plan = Plan.None;
+                // The physics steps posed the strike (OnFixed); the frame draws the same swing at its own time.
+                Strike(now, eye, false, ref left, ref right);
+                if (now > _planContact + 1.5f) _plan = Plan.None;
             }
             else if (_plan == Plan.Receive)
             {
@@ -1143,11 +1200,9 @@ namespace GloveBallDemo.Editor
                 // hands high in the air in front of the eye, like hands floating without a body.)
                 PredictDescent(now);
                 var tc = _planContact;
-                // The platform faces almost straight up (the game's joined-hands surface is normal to the fingers): the receive
-                // is about a metre from the net, and a platform tilted 30 degrees toward it sent the pass low into the net
-                // (the bounce doubles the tilt); this one sends it up (the game then lets it drop on our side: no teammate
-                // plays a pass this close to the net).
-                var fingers = (F * .99f - Vector3.up * .12f).normalized;
+                // The platform tilted 35 degrees toward the net (the game's joined-hands surface is normal to the fingers): the
+                // serve comes in flat toward the player, and a flatter platform (15 degrees) sent it straight up or back.
+                var fingers = (F * .819f - Vector3.up * .574f).normalized;
                 var n = Vector3.ProjectOnPlane(Vector3.up, fingers).normalized;
                 // The platform lifts through the ball after the touch (a lift before it carried the platform over the ball).
                 var lift = n * 2f * Mathf.Clamp(now - tc, 0f, .2f);
@@ -1157,10 +1212,6 @@ namespace GloveBallDemo.Editor
                 left = Blend(left, pl, w);
                 right = Blend(right, pr, w);
                 if (now > tc + 1f) _plan = Plan.None;
-            }
-            else if (_letAttacksThrough && _rally.Mode == VolleyAerialSequence.RallyMode.Match)
-            {
-                // The ready stance: the attack goes past.
             }
             else if (_plan == Plan.Block || _rally.Phase == VolleyAerialSequence.RallyPhase.OpponentSet
                      || _rally.Phase == VolleyAerialSequence.RallyPhase.OpponentReceive
@@ -1276,7 +1327,7 @@ namespace GloveBallDemo.Editor
             _cam.transform.rotation = Quaternion.LookRotation(_lookDir, Vector3.up);
         }
 
-        /// <summary>The ball at the contact time <paramref name="tc"/>, with the same integrator as PhysX (semi-implicit Euler).</summary>
+        /// <summary>The ball (point and velocity) at the contact time <paramref name="tc"/>, with the same integrator as PhysX (semi-implicit Euler).</summary>
         private void PredictBall(float now, float tc)
         {
             var ball = VisibleBall;
@@ -1290,6 +1341,7 @@ namespace GloveBallDemo.Editor
             }
 
             _planPoint = p;
+            _planVelocity = v;
         }
 
         /// <summary>
@@ -1342,25 +1394,33 @@ namespace GloveBallDemo.Editor
             return p;
         }
 
-        /// <summary>Downward spike aimed at the widest gap in the block, kept inside the opponent court.</summary>
+        /// <summary>
+        /// Downward spike aimed at the widest gap in the block, kept inside the opponent court. The gap is measured where the
+        /// ball passes their blockers (BlockerNetDistance past the net; measured at the net, the half-metre from the contact
+        /// moved the ball too little sideways and every aim went straight into the middle blocker), within the game's
+        /// largest spike yaw (SpikeMaximumYaw).
+        /// </summary>
         private Vector3 ChooseSpikeDirection(Vector3 contact)
         {
             var net = NetCentre;
             var dNet = Mathf.Max(.3f, Vector3.Dot(net - contact, F));
+            var dBlock = dNet + _rally.BlockerNetDistance;
             var contactLat = Vector3.Dot(contact - net, Rt);
             var blockLat = new List<float>();
             if (_rally.Blockers != null)
                 for (var i = 0; i < _rally.Blockers.Length; i++)
-                    if (_rally.Blockers[i] != null && _rally.Blockers[i].gameObject.activeInHierarchy && _rally.ActiveBlockers.Length > i && _rally.ActiveBlockers[i])
+                    // Every blocker on court, not only the ones already jumping: they jump after the aim is chosen.
+                    if (_rally.Blockers[i] != null && _rally.Blockers[i].gameObject.activeInHierarchy)
                         blockLat.Add(Vector3.Dot(_rally.Blockers[i].transform.position - net, Rt));
             float bestAngle = 0f, bestScore = float.NegativeInfinity;
-            for (var a = -35f; a <= 35f; a += 1f)
+            var maxYaw = _rally.SpikeMaximumYaw - 1f;
+            for (var a = -maxYaw; a <= maxYaw; a += 1f)
             {
                 var tan = Mathf.Tan(a * Mathf.Deg2Rad);
-                float cross = contactLat + tan * dNet, land = contactLat + tan * (dNet + 5f);
+                float cross = contactLat + tan * dBlock, land = contactLat + tan * (dNet + 5f);
                 if (Mathf.Abs(land) > 3.8f) continue;
                 var gap = blockLat.Count == 0 ? 3f : blockLat.Min(b => Mathf.Abs(b - cross));
-                var score = Mathf.Min(gap, 1.0f) * 3f - Mathf.Abs(a) * .03f;
+                var score = Mathf.Min(gap, 1.0f) * 3f - Mathf.Abs(a) * .01f;
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -1368,6 +1428,7 @@ namespace GloveBallDemo.Editor
                 }
             }
 
+            Debug.Log($"[HapticRecord] frame {Frame} spike aim {bestAngle:0} deg (contact side {contactLat:0.00} m, blockers at {string.Join(" / ", blockLat.Select(b => b.ToString("0.00")))} m)");
             var horiz = Quaternion.AngleAxis(bestAngle, Vector3.up) * F;
             return (horiz * Mathf.Sqrt(1f - SpikeDrop * SpikeDrop) - Vector3.up * SpikeDrop).normalized;
         }
